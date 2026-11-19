@@ -98,6 +98,8 @@ const MIN_UNSENT_MS: u64 = 1000;
 /// How long the first Esc of a transcription stays armed, waiting for the
 /// second. One Esc alone is too easy to hit by habit to throw a transcript away.
 const ESC_CONFIRM: Duration = Duration::from_millis(1500);
+/// Pause between the paste and the Enter that sends it.
+const SUBMIT_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -524,6 +526,7 @@ impl Agent {
                 if matches!(self.phase, Phase::Arming { .. } | Phase::Recording { .. }) {
                     self.phase = Phase::Idle;
                     hotkey::set_active(false);
+                    hotkey::set_recording(false);
                     self.capture_error(err);
                 }
             }
@@ -624,6 +627,7 @@ impl Agent {
             // Ctrl+Win+D and friends: a native shortcut, not dictation.
             (Event::OtherKey, Phase::Arming { .. }) | (Event::Escape, Phase::Arming { .. }) => self.discard(),
             (Event::Escape, Phase::Recording { .. }) => self.cancel(),
+            (Event::Enter, Phase::Recording { .. }) => self.finish_submit(),
             (Event::Escape, Phase::Busy { .. }) => self.busy_escape(at),
             _ => {}
         }
@@ -683,6 +687,7 @@ impl Agent {
             sound::play(sound::Cue::Start);
         }
         self.phase = Phase::Recording { pressed, capture };
+        hotkey::set_recording(true);
     }
 
     /// Drops an arming/recording capture without a trace.
@@ -692,6 +697,7 @@ impl Agent {
             std::mem::replace(&mut self.phase, Phase::Idle)
         {
             hotkey::set_active(false);
+            hotkey::set_recording(false);
             overlay::abort();
             drop(capture);
         }
@@ -703,6 +709,7 @@ impl Agent {
             return;
         };
         hotkey::set_active(false);
+        hotkey::set_recording(false);
         overlay::cancel();
         if self.s().start_sound {
             sound::play(sound::Cue::Cancel);
@@ -735,11 +742,22 @@ impl Agent {
     }
 
     fn finish(&mut self, held: Option<Duration>) {
+        self.finish_inner(held, false);
+    }
+
+    /// Enter while recording: same as stopping, then Enter after the paste so
+    /// the message goes out.
+    fn finish_submit(&mut self) {
+        self.finish_inner(None, true);
+    }
+
+    fn finish_inner(&mut self, held: Option<Duration>, submit: bool) {
         let origin = self.origin.take();
         let Phase::Recording { capture, .. } = std::mem::replace(&mut self.phase, Phase::Idle) else {
             return;
         };
         hotkey::set_active(false);
+        hotkey::set_recording(false);
         let rec = match capture.stop() {
             Ok(r) => r,
             Err(e) => return self.capture_error(e),
@@ -761,7 +779,7 @@ impl Agent {
         hotkey::set_active(true);
         let (cfg, store, tx) = (self.cfg.clone(), Store::new(self.dir.clone()), self.tx.clone());
         thread::spawn(move || {
-            let outcome = deliver(&cfg, &store, rec, origin, cancelled);
+            let outcome = deliver(&cfg, &store, rec, origin, cancelled, submit);
             let _ = tx.send(Msg::JobDone(outcome));
         });
     }
@@ -885,6 +903,7 @@ fn deliver(
     rec: Recording,
     origin: Option<paste::Origin>,
     cancelled: oneshot::Receiver<()>,
+    submit: bool,
 ) -> Outcome {
     let flac = match encode::flac(&rec.samples) {
         Ok(f) => f,
@@ -924,7 +943,16 @@ fn deliver(
         Some("Copied · where you dictated is gone")
     } else if target.pasteable && paste::wait_keys_up(Duration::from_secs(3)) {
         paste::paste(target.agent, target.openterm.then(|| store.paste_chord()).flatten());
-        Some("Pasted")
+        if submit {
+            // Let the paste land first: terminals and agent CLIs read it
+            // asynchronously, and an Enter inside the paste burst would be
+            // taken as a newline rather than "send".
+            thread::sleep(SUBMIT_DELAY);
+            hotkey::send_enter();
+            Some("Sent")
+        } else {
+            Some("Pasted")
+        }
     } else {
         Some("Copied · Ctrl+V to paste")
     };

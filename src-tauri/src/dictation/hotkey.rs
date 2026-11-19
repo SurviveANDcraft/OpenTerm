@@ -32,6 +32,7 @@ pub const M_WIN: u8 = 8;
 const KEY_BIT: u8 = 16;
 
 const VK_ESCAPE: u32 = 0x1B;
+const VK_RETURN: u32 = 0x0D;
 const VK_LWIN: u32 = 0x5B;
 const VK_RWIN: u32 = 0x5C;
 /// Unassigned virtual key. Tapping it while Win is held means Windows no longer
@@ -67,6 +68,8 @@ pub enum Event {
     /// Another key went down while the chord was held.
     OtherKey,
     Escape,
+    /// Enter while recording: stop, paste, and press Enter to send it.
+    Enter,
 }
 
 /// Parses the settings string ("Ctrl+Win", "Ctrl+Shift+Space", "F13").
@@ -162,6 +165,8 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Arming, recording or transcribing: Esc belongs to us, and a second press
 /// in toggle mode stops.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Recording (not arming or transcribing): Enter belongs to us.
+static RECORDING: AtomicBool = AtomicBool::new(false);
 /// Chord keys physically held right now (modifier bits + `KEY_BIT`).
 static PHYS_DOWN: AtomicU8 = AtomicU8::new(0);
 
@@ -178,6 +183,10 @@ pub fn set_enabled(on: bool) {
 
 pub fn set_active(on: bool) {
     ACTIVE.store(on, Ordering::Relaxed);
+}
+
+pub fn set_recording(on: bool) {
+    RECORDING.store(on, Ordering::Relaxed);
 }
 
 /// True once none of the chord's keys are held, so an injected Ctrl+V can't
@@ -197,6 +206,7 @@ struct HookState {
     fired: bool,
     up_sent: bool,
     swallow_esc_up: bool,
+    swallow_enter_up: bool,
 }
 
 thread_local! {
@@ -288,6 +298,17 @@ fn key_down(st: &mut HookState, chord: Chord, enabled: bool, vk: u32, bit: u8) -
         }
         return true;
     }
+    if vk == VK_RETURN {
+        // Autorepeat of the press that stopped the recording.
+        if st.swallow_enter_up {
+            return true;
+        }
+        if RECORDING.load(Ordering::Relaxed) {
+            st.swallow_enter_up = true;
+            post(Event::Enter);
+            return true;
+        }
+    }
     if st.down & chord.mods != 0 {
         st.dirty = true;
         if st.fired && chord.modifier_only() {
@@ -300,6 +321,10 @@ fn key_down(st: &mut HookState, chord: Chord, enabled: bool, vk: u32, bit: u8) -
 fn key_up(st: &mut HookState, chord: Chord, enabled: bool, vk: u32, bit: u8) -> bool {
     if vk == VK_ESCAPE && st.swallow_esc_up {
         st.swallow_esc_up = false;
+        return true;
+    }
+    if vk == VK_RETURN && st.swallow_enter_up {
+        st.swallow_enter_up = false;
         return true;
     }
     if bit != 0 {
@@ -365,6 +390,12 @@ fn inject_mask_then_win_up(win_vk: u32) {
 pub const VK_CONTROL: u16 = 0x11;
 pub const VK_SHIFT: u16 = 0x10;
 pub const VK_V: u16 = 0x56;
+
+/// Taps Enter as synthetic input (our hook ignores it).
+pub fn send_enter() {
+    let inputs = [key_input(VK_RETURN as u16, Default::default()), key_input(VK_RETURN as u16, KEYEVENTF_KEYUP)];
+    unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+}
 
 /// Sends modifiers + key as synthetic input (marked injected, so our hook
 /// ignores it): modifiers down in order, key tap, modifiers up in reverse.
@@ -486,5 +517,21 @@ mod tests {
         assert!(key_down(&mut st, chord, true, VK_ESCAPE, 0));
         assert!(key_up(&mut st, chord, true, VK_ESCAPE, 0));
         assert!(!key_down(&mut st, chord, true, VK_ESCAPE, 0));
+    }
+
+    #[test]
+    fn enter_is_ours_only_while_recording() {
+        let chord = parse_chord("Ctrl+Win").unwrap();
+        let mut st = setup("Ctrl+Win");
+        RECORDING.store(false, Ordering::Relaxed);
+        assert!(!key_down(&mut st, chord, true, VK_RETURN, 0));
+        assert!(!key_up(&mut st, chord, true, VK_RETURN, 0));
+        RECORDING.store(true, Ordering::Relaxed);
+        assert!(key_down(&mut st, chord, true, VK_RETURN, 0));
+        RECORDING.store(false, Ordering::Relaxed);
+        // Autorepeat and release of that press stay swallowed.
+        assert!(key_down(&mut st, chord, true, VK_RETURN, 0));
+        assert!(key_up(&mut st, chord, true, VK_RETURN, 0));
+        assert!(!key_down(&mut st, chord, true, VK_RETURN, 0));
     }
 }

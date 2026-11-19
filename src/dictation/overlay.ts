@@ -236,7 +236,7 @@ export class PillRenderer {
     this.content.prepend(this.bars);
     this.content.append(this.ringCanvas, this.check);
     this.hint = div("dp-hint", this.el);
-    this.hint.textContent = "Esc to cancel";
+    this.hint.textContent = "Enter to send · Esc to cancel";
     this.pill.addEventListener("click", () => {
       if (this.el.classList.contains("dp-clickable")) this.onClick?.();
     });
