@@ -36,7 +36,7 @@ use tokio::sync::oneshot;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Manager, RunEvent, Wry};
-use windows::core::{w, PCWSTR};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{
     CreateEventW, CreateMutexW, OpenEventW, OpenMutexW, ReleaseMutex, SetEvent, WaitForMultipleObjects,
@@ -52,12 +52,43 @@ pub const AGENT_ARG: &str = "--dictation-agent";
 /// Asks a (new or running) main app to open Settings on the Dictation tab.
 pub const SETTINGS_ARG: &str = "--dictation-settings";
 
-const INSTANCE_MUTEX: PCWSTR = w!("Local\\OpenTermDictationAgent");
-const QUIT_EVENT: PCWSTR = w!("Local\\OpenTermDictationQuit");
-const COMMAND_EVENT: PCWSTR = w!("Local\\OpenTermDictationCommand");
-/// Agent -> main app: "focus the pane named in `focus_pane`".
-pub const FOCUS_EVENT: PCWSTR = w!("Local\\OpenTermDictationFocus");
-const COMMAND_LOCK: PCWSTR = w!("Local\\OpenTermDictationCommandLock");
+/// Session-wide named objects. Release builds use these exact names, which
+/// installed versions rely on (single instance, the updater's quit signal).
+/// Debug builds add a suffix unique to the checkout, so a dev build never
+/// finds, signals or quits the installed app's agent, nor another worktree's.
+macro_rules! named_object {
+    ($(#[$doc:meta])* $vis:vis $fn_name:ident = $name:literal) => {
+        $(#[$doc])*
+        $vis fn $fn_name() -> PCWSTR {
+            #[cfg(not(debug_assertions))]
+            {
+                windows::core::w!($name)
+            }
+            #[cfg(debug_assertions)]
+            {
+                static NAME: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+                PCWSTR(NAME.get_or_init(|| dev_object_name($name)).as_ptr())
+            }
+        }
+    };
+}
+
+#[cfg(debug_assertions)]
+fn dev_object_name(base: &str) -> Vec<u16> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    env!("CARGO_MANIFEST_DIR").to_ascii_lowercase().hash(&mut h);
+    format!("{base}.Dev.{:016x}", h.finish()).encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+named_object!(instance_mutex = "Local\\OpenTermDictationAgent");
+named_object!(pub(crate) quit_event = "Local\\OpenTermDictationQuit");
+named_object!(pub(crate) command_event = "Local\\OpenTermDictationCommand");
+named_object!(
+    /// Agent -> main app: "focus the pane named in `focus_pane`".
+    pub(crate) focus_event = "Local\\OpenTermDictationFocus"
+);
+named_object!(command_lock = "Local\\OpenTermDictationCommandLock");
 
 /// Long enough to let native Ctrl+Win+<key> shortcuts through untouched.
 const ARM_DELAY: Duration = Duration::from_millis(120);
@@ -167,7 +198,7 @@ pub fn data_dir(app: &AppHandle) -> Option<PathBuf> {
 // ---------------------------------------------------------------- named objects
 
 pub fn agent_running() -> bool {
-    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, INSTANCE_MUTEX) } {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, instance_mutex()) } {
         Ok(h) => {
             unsafe {
                 let _ = CloseHandle(h);
@@ -190,7 +221,7 @@ pub fn signal(name: PCWSTR) {
 /// Runs `f` while holding the cross-process lock on `commands.json`.
 fn with_command_lock<T>(f: impl FnOnce() -> T) -> T {
     unsafe {
-        let lock = CreateMutexW(None, false, COMMAND_LOCK).ok();
+        let lock = CreateMutexW(None, false, command_lock()).ok();
         if let Some(h) = lock {
             let _ = WaitForSingleObject(h, 2000);
         }
@@ -235,7 +266,7 @@ fn spawn_main_app(args: &[&str]) {
 // ---------------------------------------------------------------- agent process
 
 pub fn run_agent(mut context: tauri::Context<Wry>) {
-    let instance = unsafe { CreateMutexW(None, true, INSTANCE_MUTEX) };
+    let instance = unsafe { CreateMutexW(None, true, instance_mutex()) };
     let Ok(_instance) = instance else { return };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
         return;
@@ -305,8 +336,8 @@ fn build_tray(app: &AppHandle, tx: Sender<Msg>) -> tauri::Result<(TrayIcon<Wry>,
 fn watch_events(app: AppHandle, tx: Sender<Msg>) {
     thread::spawn(move || unsafe {
         let (Ok(quit), Ok(cmd)) = (
-            CreateEventW(None, false, false, QUIT_EVENT),
-            CreateEventW(None, false, false, COMMAND_EVENT),
+            CreateEventW(None, false, false, quit_event()),
+            CreateEventW(None, false, false, command_event()),
         ) else {
             return;
         };
@@ -818,7 +849,7 @@ fn restore_aim(store: &Store, origin: &paste::Origin) -> bool {
         if let Some(pane) = origin.pane.as_deref() {
             if store.focused_pane().1.as_deref() != Some(pane) {
                 store.write_focus_request(pane);
-                signal(FOCUS_EVENT);
+                signal(focus_event());
                 // The app republishes the focused pane once it switches, so
                 // that file is the acknowledgement we wait on.
                 for _ in 0..60 {

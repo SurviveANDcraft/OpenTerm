@@ -20,8 +20,8 @@ use winreg::RegKey;
 use super::audio::{self, Capture, CaptureError};
 use super::store::{write_json_atomic, Store, FOCUS_REQUEST_FILE};
 use super::{
-    agent_running, data_dir, signal, sound, with_command_lock, Config, AGENT_ARG, COMMAND_EVENT, FOCUS_EVENT,
-    QUIT_EVENT, SETTINGS_ARG,
+    agent_running, data_dir, signal, sound, with_command_lock, Config, AGENT_ARG, command_event, focus_event,
+    quit_event, SETTINGS_ARG,
 };
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -63,7 +63,7 @@ pub fn dictation_set_focused_agent(app: AppHandle, agent: String) {
 /// which is how the dictation process knows it can type.
 pub fn start_focus_listener(app: AppHandle) {
     std::thread::spawn(move || unsafe {
-        let Ok(event) = CreateEventW(None, false, false, FOCUS_EVENT) else { return };
+        let Ok(event) = CreateEventW(None, false, false, focus_event()) else { return };
         loop {
             if WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 {
                 break;
@@ -128,9 +128,9 @@ pub fn dictation_sync(app: AppHandle, config: Config) -> Result<(), String> {
     }
     if enabled {
         spawn_agent();
-        signal(COMMAND_EVENT);
+        signal(command_event());
     } else {
-        signal(QUIT_EVENT);
+        signal(quit_event());
     }
     Ok(())
 }
@@ -139,7 +139,7 @@ pub fn dictation_sync(app: AppHandle, config: Config) -> Result<(), String> {
 /// which the command event triggers.
 pub fn key_changed() {
     if ENABLED.load(Ordering::Relaxed) {
-        signal(COMMAND_EVENT);
+        signal(command_event());
     }
 }
 
@@ -147,7 +147,7 @@ pub fn key_changed() {
 #[tauri::command]
 pub async fn dictation_quit_agent() {
     let _ = tauri::async_runtime::spawn_blocking(|| {
-        signal(QUIT_EVENT);
+        signal(quit_event());
         let start = Instant::now();
         while agent_running() && start.elapsed() < Duration::from_secs(4) {
             std::thread::sleep(Duration::from_millis(50));
@@ -168,7 +168,7 @@ pub fn dictation_ensure_agent() {
 /// Dev builds always stop it, or it would keep the exe locked for the next build.
 pub fn on_main_exit() {
     if !ENABLED.load(Ordering::Relaxed) || !ALWAYS.load(Ordering::Relaxed) || cfg!(debug_assertions) {
-        signal(QUIT_EVENT);
+        signal(quit_event());
     }
 }
 
@@ -221,7 +221,7 @@ pub fn dictation_command(app: AppHandle, command: serde_json::Value) -> Result<(
     })?;
     // A fresh agent reads the queue on start, so the event may go unheard.
     spawn_agent();
-    signal(COMMAND_EVENT);
+    signal(command_event());
     Ok(())
 }
 

@@ -120,7 +120,7 @@ impl Store {
     }
 
     /// Asks the main app (which watches for this) to focus a pane. Paired
-    /// with `signal(FOCUS_EVENT)` by the caller.
+    /// with `signal(focus_event())` by the caller.
     pub fn write_focus_request(&self, pane: &str) {
         let _ = std::fs::create_dir_all(&self.dir);
         let _ = std::fs::write(self.dir.join(FOCUS_REQUEST_FILE), pane);
