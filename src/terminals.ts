@@ -134,6 +134,10 @@ export interface PaneHandlers {
   canRestartAgent(id: string): boolean;
   /** Quit the agent CLI in the pane and start it again in the same conversation. */
   onRestartAgent(id: string): void;
+  /** "move": the pane's agent conversation can continue as a thread; "new":
+   *  a fresh thread in the pane's folder; null: no thread item. */
+  threadAction(id: string): "move" | "new" | null;
+  onOpenInThread(id: string): void;
   /** Alt+click on a link in the terminal output: show the URL in an embedded
    *  browser pane rather than handing it to the OS browser. */
   onOpenBrowser(id: string, url: string): void;
@@ -395,6 +399,10 @@ export class PaneTerm {
     const ctxUsage = document.createElement("button");
     ctxUsage.className = "context-menu-item";
     ctxUsage.textContent = "Usage & Costs";
+    const ctxThread = document.createElement("button");
+    ctxThread.className = "context-menu-item";
+    const ctxSep = document.createElement("div");
+    ctxSep.className = "context-menu-sep";
     const ctxRestart = document.createElement("button");
     ctxRestart.className = "context-menu-item";
     ctxRestart.textContent = "Restart agent";
@@ -402,12 +410,19 @@ export class PaneTerm {
     const ctxClose = document.createElement("button");
     ctxClose.className = "context-menu-item danger";
     ctxClose.textContent = "Close";
-    ctxMenu.append(ctxRename, ctxQueue, ctxUsage, ctxRestart, ctxClose);
+    ctxMenu.append(ctxThread, ctxSep, ctxRename, ctxQueue, ctxUsage, ctxRestart, ctxClose);
     document.body.appendChild(ctxMenu);
 
     const closeCtxMenu = () => ctxMenu.classList.remove("visible");
     const openCtxMenu = (x: number, y: number) => {
       ctxRestart.hidden = !handlers.canRestartAgent(id);
+      const thread = handlers.threadAction(id);
+      ctxThread.hidden = ctxSep.hidden = !thread;
+      ctxThread.textContent = thread === "move" ? "Open in thread" : "New thread here";
+      ctxThread.title =
+        thread === "move"
+          ? "Continue this conversation as a chat in Threads, with its history. The pane keeps it too"
+          : "Start a chat-style agent thread in this pane's folder";
       ctxMenu.style.left = `${x}px`;
       ctxMenu.style.top = `${y}px`;
       ctxMenu.classList.add("visible");
@@ -455,6 +470,10 @@ export class PaneTerm {
     ctxUsage.addEventListener("click", () => {
       closeCtxMenu();
       handlers.onShowUsage(id, this.title);
+    });
+    ctxThread.addEventListener("click", () => {
+      closeCtxMenu();
+      handlers.onOpenInThread(id);
     });
     ctxRestart.addEventListener("click", () => {
       closeCtxMenu();

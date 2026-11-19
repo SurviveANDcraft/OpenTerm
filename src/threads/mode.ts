@@ -4,13 +4,13 @@
  *  creates it and forwards a few actions. */
 import "./threads.css";
 import { engine, type Runtime } from "./engine";
-import { createThreadsSidebar, statusOf } from "./sidebar";
+import { createThreadsSidebar, statusOf, type GroupInfo } from "./sidebar";
 import { createThreadView } from "./view";
 import { openMenu } from "./menu";
 import { hasSecret } from "../secrets";
-import { folderLabel } from "../folderLaunch";
+import { folderKey, folderLabel } from "../folderLaunch";
 import { threadsSettings } from "./toolGroups";
-import type { Harness } from "./model";
+import type { Harness, PermissionMode } from "./model";
 
 export type WorkspaceMode = "panes" | "threads";
 
@@ -20,6 +20,10 @@ export interface ThreadsModeHost {
   appEl: HTMLElement;
   /** The folder a new thread starts in (the active session's, usually). */
   defaultCwd(): string | null;
+  /** The Sessions list; each session's folder is a group in Threads. */
+  sessions(): { id: string; name: string; cwd: string | null }[];
+  /** Switches to Panes and selects that session. */
+  openSession(id: string): void;
   pickFolder(current: string | null): Promise<string | null>;
   openFile(path: string): void;
   openUrl(url: string): void;
@@ -34,6 +38,8 @@ export interface ThreadsModeHost {
 const MODE_KEY = "openterm.workspaceMode";
 const LAST_KEY = "openterm.threads.last";
 const HARNESS_KEY = "openterm.threads.harness";
+/** Folder of the session that was selected the last time Threads opened. */
+const SEEN_KEY = "openterm.threads.seenSession";
 
 function load(key: string): string | null {
   try {
@@ -54,6 +60,7 @@ function save(key: string, v: string): void {
 export function createThreadsMode(host: ThreadsModeHost) {
   let mode: WorkspaceMode = load(MODE_KEY) === "threads" ? "threads" : "panes";
   let activeId: string | null = load(LAST_KEY);
+  let seenSession: string | null = load(SEEN_KEY);
 
   // ---------------------------------------------------------------- switch
   // Threads is a third tab in the sidebar's own toggle: Sessions | Threads |
@@ -98,7 +105,10 @@ export function createThreadsMode(host: ThreadsModeHost) {
     onSelect: (id, item) => void select(id, item),
     onNew: (cwd) => void newThread(cwd),
     onMenu: (id, anchor) => threadMenu(id, anchor),
+    onGroupMenu: (g, anchor) => groupMenu(g, anchor),
     newChord: () => host.chord("newSession"),
+    sessions: () => host.sessions(),
+    currentCwd: () => host.defaultCwd(),
   });
 
   const view = createThreadView({
@@ -156,12 +166,29 @@ export function createThreadsMode(host: ThreadsModeHost) {
     window.setTimeout(() => host.appEl.classList.remove("mode-switching"), 260);
     if (mode === "threads") {
       await engine.init();
-      if (!engine.get(activeId)) activeId = mostRecent()?.meta.id ?? null;
-      if (activeId) await select(activeId);
-      else await newThread();
+      sidebar.render();
+      // Picked another session in Sessions? Threads opens in its folder, on a
+      // fresh composer, unless the thread on screen already lives there.
+      const here = host.defaultCwd();
+      const hereKey = here ? folderKey(here) : null;
+      const moved = !!hereKey && hereKey !== seenSession;
+      noteSession();
+      const cur = engine.get(activeId);
+      if (moved && here && (!cur || folderKey(cur.meta.cwd) !== hereKey)) await newThread(here);
+      else {
+        if (!engine.get(activeId)) activeId = mostRecent()?.meta.id ?? null;
+        if (activeId) await select(activeId);
+        else await newThread();
+      }
       view.focusComposer();
     } else engine.markSeen(null);
     host.onModeChange(mode);
+  }
+
+  function noteSession(): void {
+    const here = host.defaultCwd();
+    seenSession = here ? folderKey(here) : null;
+    if (seenSession) save(SEEN_KEY, seenSession);
   }
 
   function mostRecent(): Runtime | null {
@@ -172,6 +199,9 @@ export function createThreadsMode(host: ThreadsModeHost) {
     activeId = id;
     save(LAST_KEY, id);
     sidebar.setActive(id);
+    // Shared with a terminal pane: pick up what was said there first.
+    const rt = engine.get(id);
+    if (rt?.meta.linked) await engine.refreshFromTranscript(rt).catch(() => false);
     await view.show(id, item);
     if (!item) view.focusComposer();
   }
@@ -183,8 +213,9 @@ export function createThreadsMode(host: ThreadsModeHost) {
     const folder = cwd ?? host.defaultCwd() ?? engine.get(activeId)?.meta.cwd ?? mostRecent()?.meta.cwd ?? null;
     const dir = folder ?? (await host.pickFolder(null));
     if (!dir) return;
+    sidebar.setHidden(folderKey(dir), false);
     const harness = (load(HARNESS_KEY) as Harness) === "codex" ? "codex" : "claude";
-    const blank = engine.list().find((r) => !r.order.length && r.loaded && !r.meta.stats.turns && r.meta.cwd.toLowerCase() === dir.toLowerCase());
+    const blank = engine.list().find((r) => !r.order.length && !r.meta.stats.turns && !r.meta.sessionId && folderKey(r.meta.cwd) === folderKey(dir));
     const rt = blank ?? engine.create({ harness, cwd: dir, mode: engine.get(activeId)?.meta.mode ?? "ask" });
     if (mode !== "threads") {
       mode = "threads";
@@ -221,6 +252,57 @@ export function createThreadsMode(host: ThreadsModeHost) {
         await newThread(rt.meta.cwd);
       }
     }
+  }
+
+  /** ⋯ / right-click on a folder group in the sidebar. */
+  function groupMenu(g: GroupInfo, anchor: HTMLElement): void {
+    const items = [
+      { id: "new", label: "New thread here", icon: "plus" as const, disabled: g.hidden },
+      ...(g.sessionId ? [{ id: "session", label: "Go to session", icon: "terminalWindow" as const, hint: "Its panes, in Sessions" }] : []),
+      ...(g.sessionId
+        ? [
+            { id: "", label: "", sep: true },
+            g.hidden
+              ? { id: "show", label: "Show in Threads", icon: "eye" as const }
+              : {
+                  id: "hide",
+                  label: "Hide from Threads",
+                  icon: "eyeSlash" as const,
+                  disabled: g.threads > 0,
+                  hint: g.threads > 0 ? "Archive or delete its threads first" : "The session itself stays",
+                },
+          ]
+        : []),
+    ];
+    openMenu(
+      anchor,
+      items,
+      (what) => {
+        if (what === "new") void newThread(g.cwd);
+        else if (what === "session" && g.sessionId) {
+          void setMode("panes").then(() => host.openSession(g.sessionId!));
+        } else if (what === "hide") sidebar.setHidden(g.key, true);
+        else if (what === "show") sidebar.setHidden(g.key, false);
+      },
+      { align: "start", width: 230 }
+    );
+  }
+
+  /** Right-click → Open in thread on a terminal pane: the conversation that
+   *  pane's agent was having continues here, history and all. */
+  async function adopt(opts: { harness: Harness; sessionId: string; cwd: string; title?: string | null }): Promise<void> {
+    const mode0 = engine.get(activeId)?.meta.mode;
+    const rt = await engine.adoptConversation({ ...opts, mode: (mode0 ?? "ask") as PermissionMode });
+    if (mode !== "threads") {
+      mode = "threads";
+      save(MODE_KEY, mode);
+      apply();
+      host.onModeChange(mode);
+    }
+    noteSession();
+    sidebar.setHidden(folderKey(rt.meta.cwd), false);
+    await select(rt.meta.id);
+    view.focusComposer();
   }
 
   function threadMenu(id: string, anchor: HTMLElement, fromHeader = false): void {
@@ -306,8 +388,9 @@ export function createThreadsMode(host: ThreadsModeHost) {
   applySettings();
   if (!threadsSettings().enabled) mode = "panes";
   if (mode === "threads") {
-    // Restore after the rest of the app has booted.
+    // Restore after the rest of the app has booted, on the thread it was on.
     window.setTimeout(() => {
+      noteSession();
       mode = "panes";
       void setMode("threads");
     }, 0);
@@ -331,6 +414,9 @@ export function createThreadsMode(host: ThreadsModeHost) {
     },
     applySettings,
     newThread: (cwd?: string) => newThread(cwd),
+    adopt,
+    /** Sessions were added, renamed or removed. */
+    refreshSessions: () => sidebar.render(),
     cycle,
     selectIndex(i: number): void {
       const rt = ordered()[i];

@@ -20,6 +20,7 @@ import {
 import { Runtime } from "./runtime";
 import { mcpConfigFor, toolsSignature } from "./appTools";
 import { defaultModel } from "./model";
+import { importTranscript, type ImportedJournal } from "./importTranscript";
 
 const ADAPTERS: Record<Harness, Adapter> = { claude, codex };
 /** An idle agent process is put to sleep after this long; the next prompt
@@ -36,6 +37,11 @@ export interface NewThreadOptions {
 export interface EngineHooks {
   /** A thread you aren't looking at finished, failed or needs you. */
   onAttention?(rt: Runtime, why: "done" | "error" | "approval"): void;
+  /** A live turn ended (not a replay). */
+  onTurnEnd?(rt: Runtime): void;
+  /** Why this thread can't take a message right now (its terminal pane is
+   *  busy with the same conversation), or null. */
+  blockSend?(rt: Runtime): string | null;
 }
 
 interface Deferred {
@@ -56,6 +62,9 @@ function deriveTitle(text: string): string {
   const cut = line.slice(0, 60);
   return cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[,.;:]$/, "") + "…";
 }
+
+/** Titles that only hold the place of a real name. */
+const PLACEHOLDER_TITLES = new Set(["New thread", "Terminal conversation", "Thread"]);
 
 function normaliseMeta(m: any): ThreadMeta | null {
   if (!m || typeof m.id !== "string" || typeof m.cwd !== "string") return null;
@@ -79,6 +88,8 @@ function normaliseMeta(m: any): ThreadMeta | null {
     activity: typeof m.activity === "string" ? m.activity : "",
     stats: { ...emptyStats(), ...(m.stats ?? {}) },
     location: m.location?.kind === "cloud" ? m.location : { kind: "local" },
+    linked: !!m.linked,
+    pendingInTerminal: !!m.pendingInTerminal,
   };
 }
 
@@ -199,6 +210,166 @@ class Engine {
     return rt;
   }
 
+  /** Takes over a conversation that was running in a terminal pane: the
+   *  thread resumes the same session, with its history converted from the
+   *  CLI's own transcript. A thread already tied to that session is refreshed
+   *  (the pane may have moved the conversation on) instead of duplicated. */
+  async adoptConversation(opts: { harness: Harness; sessionId: string; cwd: string; title?: string | null; mode?: PermissionMode }): Promise<Runtime> {
+    await this.init();
+    const raw = await host.readTranscript(opts.harness, opts.sessionId);
+    const imp = raw ? importTranscript(opts.harness, raw) : null;
+    let rt = this.list().find((r) => r.meta.harness === opts.harness && r.meta.sessionId === opts.sessionId) ?? null;
+    const existed = !!rt;
+    if (rt && !imp?.journal) {
+      // Nothing newer to read: the thread's own history stands.
+      this.patch(rt, { archived: false });
+      return rt;
+    }
+    if (rt) {
+      if (rt.busy) this.interrupt(rt);
+      await this.sleep(rt);
+    } else {
+      rt = this.create({ harness: opts.harness, cwd: opts.cwd, mode: opts.mode });
+      rt.meta.sessionId = opts.sessionId;
+    }
+    const m = rt.meta;
+    m.resumable = true;
+    m.linked = true;
+    m.archived = false;
+    m.stats = emptyStats();
+    m.lastOutcome = null;
+    m.activity = "";
+    // Named from its first real prompt once there is one (see loadImported).
+    if (!m.titleLocked && PLACEHOLDER_TITLES.has(m.title)) m.title = "Terminal conversation";
+    const text = imp?.journal
+      ? "Opened from a terminal pane. Use either one: whichever you switch to catches up with what was said in the other."
+      : "Continuing the conversation from the terminal. Its earlier messages couldn't be read here, but the agent still has them.";
+    await this.loadImported(rt, imp, existed ? null : text);
+    m.updatedAt = Date.now();
+    m.unread = false;
+    rt.emit({ t: "meta" });
+    this.saveSoon();
+    this.listChanged();
+    return rt;
+  }
+
+  /** A thread shared with a terminal pane catches up with what was said in
+   *  the pane: the history is rebuilt from the CLI's transcript and the
+   *  background agent restarts on its next message, so it knows too. */
+  async refreshFromTranscript(rt: Runtime): Promise<boolean> {
+    const m = rt.meta;
+    if (!m.linked || !m.sessionId || rt.busy) return false;
+    const raw = await host.readTranscript(m.harness, m.sessionId);
+    if (!raw) return false;
+    const imp = importTranscript(m.harness, raw);
+    await this.ensureLoaded(rt);
+    const known = rt.order.filter((id) => rt.items.get(id)?.kind === "user").length;
+    // A last turn read before its answer landed (an empty "done" turn) heals too.
+    const lastUser = rt.order.map((id) => rt.items.get(id)?.kind).lastIndexOf("user");
+    const unanswered =
+      lastUser >= 0 && !rt.order.slice(lastUser + 1).some((id) => ["text", "tool", "thinking"].includes(rt.items.get(id)?.kind ?? ""));
+    if (!imp.journal || rt.busy || (imp.prompts < known || (imp.prompts === known && !unanswered))) return false;
+    if (imp.prompts === known) {
+      await this.sleep(rt);
+      await this.loadImported(rt, imp, null);
+      rt.emit({ t: "meta" });
+      this.saveSoon();
+      this.listChanged();
+      return true;
+    }
+    await this.sleep(rt);
+    const extra = imp.prompts - known;
+    await this.loadImported(rt, imp, `Caught up with ${extra} message${extra === 1 ? "" : "s"} from the terminal.`);
+    m.updatedAt = Math.max(m.updatedAt, imp.lastAt ?? 0);
+    rt.emit({ t: "meta" });
+    this.saveSoon();
+    this.listChanged();
+    return true;
+  }
+
+  /** Rebuilds the thread from an imported transcript. A last turn still
+   *  running in the terminal stays open, and the transcript is followed until
+   *  the reply has landed. */
+  private async loadImported(rt: Runtime, imp: ImportedJournal | null, note: string | null): Promise<void> {
+    const m = rt.meta;
+    const tail = note ? JSON.stringify({ t: Date.now(), u: { type: "notice", id: uid("n"), tone: "info", text: note } }) : "";
+    let journal = imp?.journal ?? "";
+    if (tail && imp?.pending) {
+      // Before the unfinished turn, so the reply still follows its prompt.
+      const lines = journal.split("\n");
+      let at = lines.length;
+      for (let i = lines.length - 1; i >= 0; i--)
+        if (lines[i].includes('"u":{"type":"prompt"')) {
+          at = i;
+          break;
+        }
+      lines.splice(at, 0, tail);
+      journal = lines.join("\n");
+    } else if (tail) journal += tail + "\n";
+    await host.writeJournal(m.id, journal).catch((e) => console.error("threads: couldn't write the journal", e));
+    m.stats = emptyStats();
+    m.pendingInTerminal = !!imp?.pending;
+    rt.a.importLen = imp?.journal.length ?? 0;
+    rt.loaded = false;
+    await this.ensureLoaded(rt);
+    // A thread from a terminal gets its name the first time there's a prompt
+    // to name it by: from the prompt now, then by AI when a key is saved.
+    if (!m.titleLocked && imp?.firstPrompt && PLACEHOLDER_TITLES.has(m.title)) {
+      m.title = deriveTitle(imp.firstPrompt);
+      rt.emit({ t: "meta" });
+      void this.aiTitle(rt, false);
+    }
+  }
+
+  private watching = new Set<string>();
+
+  /** Follows the transcript of a turn still running in the terminal, so the
+   *  reply streams into the thread as the pane writes it. */
+  private watchTerminal(rt: Runtime): void {
+    const id = rt.meta.id;
+    if (this.watching.has(id)) return;
+    this.watching.add(id);
+    let quietSince = Date.now();
+    let busy = false;
+    const timer = window.setInterval(async () => {
+      if (!rt.meta.pendingInTerminal || !this.threads.has(id) || !rt.meta.sessionId) {
+        clearInterval(timer);
+        this.watching.delete(id);
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      try {
+        const raw = await host.readTranscript(rt.meta.harness, rt.meta.sessionId);
+        const imp = raw ? importTranscript(rt.meta.harness, raw) : null;
+        if (imp && imp.journal.length !== rt.a.importLen) {
+          quietSince = Date.now();
+          await this.loadImported(rt, imp, null);
+          rt.meta.updatedAt = Math.max(rt.meta.updatedAt, imp.lastAt ?? 0);
+          rt.emit({ t: "meta" });
+          this.saveSoon();
+          this.listChanged();
+        } else if (Date.now() - quietSince > 10 * 60_000) {
+          // The terminal went silent mid-turn (closed, killed): stop waiting.
+          rt.meta.pendingInTerminal = false;
+          rt.settle();
+          rt.busy = false;
+          rt.meta.activity = "Stopped in the terminal";
+          rt.emit({ t: "status" });
+          rt.emit({ t: "meta" });
+          this.saveSoon();
+        }
+      } finally {
+        busy = false;
+      }
+    }, 1200);
+  }
+
+  /** A transient note in the conversation (not journaled). */
+  flash(rt: Runtime, tone: "info" | "warn" | "error", text: string): void {
+    this.notice(rt, tone, text);
+  }
+
   async ensureLoaded(rt: Runtime): Promise<void> {
     if (rt.loaded) return;
     rt.loaded = true;
@@ -233,9 +404,16 @@ class Engine {
     if (alive) rt.run = rt.busy ? "running" : "ready";
     else {
       rt.run = "sleeping";
-      if (rt.busy || rt.approvals.length) this.processGone(rt, Date.now(), true);
-      rt.settle();
-      rt.busy = false;
+      if (rt.busy && rt.meta.pendingInTerminal) {
+        // The agent in the terminal pane is answering this turn.
+        rt.meta.activity = "Replying in the terminal";
+        this.watchTerminal(rt);
+      } else {
+        rt.meta.pendingInTerminal = false;
+        if (rt.busy || rt.approvals.length) this.processGone(rt, Date.now(), true);
+        rt.settle();
+        rt.busy = false;
+      }
     }
     rt.emit({ t: "reset" });
     this.listChanged();
@@ -366,6 +544,7 @@ class Engine {
     rt.emit({ t: "status" });
     rt.emit({ t: "meta" });
     if (rt.replaying) return;
+    this.hooks.onTurnEnd?.(rt);
 
     const next = this.deferred.get(rt.meta.id)?.shift();
     if (next) {

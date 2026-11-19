@@ -47,6 +47,13 @@ export const host = {
   append(id: string, record: unknown): Promise<void> {
     return invoke<void>("thread_journal_append", { id, record: JSON.stringify(record) }).catch(() => {});
   },
+  writeJournal(id: string, content: string): Promise<void> {
+    return invoke<void>("thread_journal_write", { id, content });
+  },
+  /** The CLI's own transcript of a conversation ("" when not found). */
+  readTranscript(agent: string, sessionId: string): Promise<string> {
+    return invoke<string>("thread_transcript_read", { agent, sessionId }).catch(() => "");
+  },
   deleteJournal(id: string): Promise<void> {
     return invoke<void>("thread_journal_delete", { id }).catch(() => {});
   },

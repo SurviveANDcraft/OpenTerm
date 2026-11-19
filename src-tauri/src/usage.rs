@@ -2202,6 +2202,94 @@ pub fn pane_last_session(pane_id: String, harness: String) -> Result<Option<Pane
         }))
 }
 
+/// The conversation the agent CLI running in a pane is having *right now*,
+/// read from the process itself rather than from links the poller builds up
+/// over time. Claude Code keeps `~/.claude/sessions/<pid>.json` with its live
+/// session id (it follows /clear and /resume). Codex has no such file: its
+/// newest rollout for the pane's folder, written since the process started.
+#[tauri::command(async)]
+pub fn pane_live_session(pane_id: String, agent: String, cwd: Option<String>) -> Option<PaneSession> {
+    let shell_pid = {
+        let reg = registry().lock().unwrap();
+        reg.ptys.get(&pane_id).copied()
+    }?;
+    let procs = snapshot_processes();
+    let kids = descendants(&procs, shell_pid);
+    let home = home_dir()?;
+    if agent == "codex" {
+        if !kids.iter().any(|p| p.name.contains("codex") || p.name.contains("node")) {
+            return None;
+        }
+        let want = cwd.map(|c| c.trim_end_matches(['\\', '/']).to_lowercase());
+        let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+        fn walk(dir: &Path, depth: usize, out: &mut Vec<(SystemTime, PathBuf)>) {
+            let Ok(rd) = fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if depth < 4 {
+                        walk(&p, depth + 1, out);
+                    }
+                } else if p.extension().is_some_and(|x| x == "jsonl") {
+                    if let Ok(m) = e.metadata().and_then(|m| m.modified()) {
+                        out.push((m, p));
+                    }
+                }
+            }
+        }
+        walk(&home.join(".codex").join("sessions"), 0, &mut files);
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (modified, path) in files.into_iter().take(40) {
+            let Ok(f) = fs::File::open(&path) else { continue };
+            let mut first = String::new();
+            if BufReader::new(f).read_line(&mut first).is_err() {
+                continue;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(&first) else { continue };
+            let meta = &v["payload"];
+            let Some(id) = meta["id"].as_str().or(meta["session_id"].as_str()) else { continue };
+            let dir = meta["cwd"].as_str().unwrap_or("");
+            if let Some(w) = &want {
+                if dir.trim_end_matches(['\\', '/']).to_lowercase() != *w {
+                    continue;
+                }
+            }
+            let last_seen = modified.duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+            return Some(PaneSession {
+                harness: "codex".into(),
+                session_id: id.to_string(),
+                exact: false,
+                last_seen: last_seen as _,
+                cwd: Some(dir.to_string()).filter(|d| !d.is_empty()),
+            });
+        }
+        return None;
+    }
+    // Claude Code: the newest live session file of any process in the pane.
+    let dir = home.join(".claude").join("sessions");
+    let mut best: Option<(i64, PaneSession)> = None;
+    for p in kids {
+        let Ok(text) = fs::read_to_string(dir.join(format!("{}.json", p.pid))) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else { continue };
+        let Some(id) = v["sessionId"].as_str() else { continue };
+        let updated = v["updatedAt"].as_i64().or(v["startedAt"].as_i64()).unwrap_or(0);
+        if best.as_ref().is_some_and(|(u, _)| *u >= updated) {
+            continue;
+        }
+        best = Some((
+            updated,
+            PaneSession {
+                harness: "claude-code".into(),
+                session_id: id.to_string(),
+                exact: true,
+                last_seen: updated as _,
+                cwd: v["cwd"].as_str().map(str::to_string),
+            },
+        ));
+    }
+    best.map(|(_, s)| s)
+}
+
 // ===================================================================
 //  Process list (Agents panel)
 // ===================================================================

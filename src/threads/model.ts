@@ -36,6 +36,11 @@ export interface ThreadMeta {
   /** Reasoning effort (low…max); null/absent = the model's default. */
   effort?: string | null;
   mode: PermissionMode;
+  /** Shared with a terminal pane: history is re-read from the CLI's transcript
+   *  when the pane moved the conversation on. */
+  linked?: boolean;
+  /** Its last turn was still being answered in the terminal when read. */
+  pendingInTerminal?: boolean;
   /** The harness's own conversation id (Claude session id, Codex thread id). */
   sessionId: string | null;
   /** The harness saved at least one turn, so `sessionId` can be resumed. */

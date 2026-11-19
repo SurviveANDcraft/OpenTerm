@@ -1083,6 +1083,13 @@ export function createThreadView(h: ThreadViewHandlers) {
       if (rt.busy) engine.interrupt(rt);
       return;
     }
+    const blocked = rt.meta.pendingInTerminal
+      ? `${rt.meta.harness === "codex" ? "Codex" : "Claude"} is still replying in the terminal. Your text is kept: send it once the reply shows up here.`
+      : engine.hooks.blockSend?.(rt);
+    if (blocked) {
+      engine.flash(rt, "warn", blocked);
+      return;
+    }
     const extra = await threadBriefs(text, rt);
     const imgs = attachments.filter((x): x is Extract<Attachment, { kind: "image" }> => x.kind === "image");
     const files = attachments.flatMap((x) => (x.kind === "file" ? [x.path] : []));

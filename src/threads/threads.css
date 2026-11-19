@@ -5120,3 +5120,67 @@ code.tv-target {
 .tv-prose code.tv-path:active {
   transform: translateY(0.5px);
 }
+
+/* ---------------------------------------------------------------- session groups */
+
+.ts-group-tools {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+
+.ts-group-tools .ts-group-add {
+  margin-left: 0;
+}
+
+/* The folder of the session selected in Sessions. */
+.ts-here {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.85;
+}
+
+.ts-group.is-empty {
+  margin-bottom: 6px;
+}
+
+.ts-start {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  color: var(--text-faint);
+  text-align: left;
+  transition: color 120ms, background 120ms;
+}
+
+.ts-start svg {
+  opacity: 0.7;
+}
+
+.ts-start:hover {
+  color: var(--text);
+  background: var(--th-fill-2);
+}
+
+.ts-start:hover svg {
+  opacity: 1;
+}
+
+.ts-group.is-hidden .ts-group-head {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ts-group.is-hidden .ts-group-head:hover {
+  opacity: 0.85;
+}

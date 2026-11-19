@@ -142,6 +142,9 @@ fn spawn_pty(
         }
     }
     cmd.env("TERM", "xterm-256color");
+    for k in agent_host::PARENT_AGENT_ENV {
+        cmd.env_remove(k);
+    }
     // Tags every agent hook fired from inside this pane with the pane's id.
     for (k, v) in agent_hooks::pty_env(&id) {
         cmd.env(k, v);
@@ -1891,6 +1894,8 @@ fn main() {
             agent_host::thread_journal_read,
             agent_host::thread_journal_append,
             agent_host::thread_journal_delete,
+            agent_host::thread_journal_write,
+            agent_host::thread_transcript_read,
             agent_host::threads_index_load,
             agent_host::threads_index_save,
             agent_host::thread_git_branch,
@@ -1956,6 +1961,7 @@ fn main() {
             usage::usage_pricing_path,
             usage::forget_pane_usage,
             usage::pane_last_session,
+            usage::pane_live_session,
             usage::pane_last_prompt,
             usage::list_processes,
             usage::idle_shell_panes,

@@ -74,7 +74,7 @@ import {
 import { applyFold, applyZoom, renderSession, setFoldGapHandler, syncSizes } from "./layout";
 import { listen } from "@tauri-apps/api/event";
 import { pasteText } from "./clipboard";
-import { onPtyExit, onPtyOutput, paneLastSession, writePty } from "./pty";
+import { onPtyExit, onPtyOutput, paneLastSession, paneLiveSession, writePty } from "./pty";
 import {
   feedPaneOutput,
   isPaneErrored,
@@ -149,6 +149,7 @@ import { hasSecret, onSecretsChange } from "./secrets";
 import { createThreadsMode } from "./threads/mode";
 import { initAppTools } from "./threads/appTools";
 import { engine as threadEngine } from "./threads/engine";
+import { threadsSettings } from "./threads/toolGroups";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openExternalUrl } from "./terminals";
 import { playAttentionChime } from "./attention";
@@ -233,6 +234,7 @@ const delegationWatchers = new Map<string, { paneId: string; fn: () => void }>()
  *  same thing (which session is active, what it's called). */
 function updateChrome(): void {
   sidebar.update(settingsOpen, attentionSessions, sessionSubagents);
+  if (threadsMode?.isThreads()) threadsMode.refreshSessions();
   titlebar.refresh();
   titlebar.setAgentsAlert([...attentionSessions.values()].some((st) => st === "waiting" || st === "error"));
 }
@@ -1006,8 +1008,102 @@ async function restartAgentInPane(paneId: string): Promise<void> {
   await relaunchAgentInPane(paneId, command, true);
 }
 
+/** What "Open in thread" does for a pane: move the conversation its Claude
+ *  Code / Codex is having into a thread, or start a fresh thread in the pane's
+ *  folder. Null when the pane can't (Threads off, an external pane). */
+function paneThreadAction(paneId: string): "move" | "new" | null {
+  if (!threadsMode || !threadsSettings().enabled) return null;
+  const session = sessionOfPane(paneId);
+  const leaf = session && (findLeaf(session.tree, paneId) as LeafNode | undefined);
+  if (!leaf || leaf.external || leaf.kind === "browser") return null;
+  const agent = leaf.lastCommand ? detectAgentCommand(leaf.lastCommand) : null;
+  return agent === "claude" || agent === "codex" ? "move" : "new";
+}
+
+/** Terminal panes sharing a conversation with a thread, by session id. The
+ *  two take turns: the thread re-reads the transcript when shown, and the
+ *  pane's agent is restarted on the same conversation after the thread spoke
+ *  (a running CLI never reloads its history by itself). */
+const sharedPanes = new Map<string, string>();
+/** Sessions the thread moved on since the pane's agent last loaded them. */
+const stalePanes = new Set<string>();
+
+function paneAgentBusy(paneId: string): boolean {
+  return !!panes.get(paneId)?.started && !isShellPrompt(paneId) && paneBusySince.has(paneId) && !isPaneWaiting(paneId);
+}
+
+/** Restarts the agent in a shared pane on the conversation, so it sees the
+ *  turns the thread added. Waits while the pane's agent is busy. */
+async function syncSharedPane(sessionId: string): Promise<void> {
+  const paneId = sharedPanes.get(sessionId);
+  const session = paneId ? sessionOfPane(paneId) : undefined;
+  const leaf = session && paneId ? (findLeaf(session.tree, paneId) as LeafNode | undefined) : undefined;
+  if (!paneId || !leaf || !panes.has(paneId)) {
+    sharedPanes.delete(sessionId);
+    stalePanes.delete(sessionId);
+    return;
+  }
+  if (!stalePanes.has(sessionId) || paneAgentBusy(paneId)) return;
+  const agent = detectAgentCommand(leaf.lastCommand ?? "");
+  if (!agent) return;
+  const command = buildSessionResumeCommand(leaf.lastCommand ?? agent, agent, sessionId);
+  if (!command) return;
+  stalePanes.delete(sessionId);
+  if (!isShellPrompt(paneId) && !(await stopAgentInPane(paneId))) {
+    stalePanes.add(sessionId);
+    return;
+  }
+  leaf.lastCommand = command;
+  store.save(true);
+  void writePty(paneId, command);
+  await new Promise((r) => setTimeout(r, 80));
+  void writePty(paneId, "\r");
+}
+
+function syncSharedPaneOf(paneId: string): void {
+  for (const [sid, id] of sharedPanes) if (id === paneId && stalePanes.has(sid)) void syncSharedPane(sid);
+}
+
+/** Right-click → Open in thread. The pane keeps running; the thread continues
+ *  the same conversation with its whole history, and the two take turns. */
+async function openPaneInThread(paneId: string): Promise<void> {
+  const tm = threadsMode;
+  const action = paneThreadAction(paneId);
+  const session = sessionOfPane(paneId);
+  const leaf = session && (findLeaf(session.tree, paneId) as LeafNode | undefined);
+  if (!tm || !action || !session || !leaf) return;
+  const folder = leaf.cwd ?? session.cwd ?? undefined;
+  if (action === "new") {
+    await tm.newThread(folder);
+    return;
+  }
+  const agent = detectAgentCommand(leaf.lastCommand ?? "") as "claude" | "codex";
+  const label = agent === "codex" ? "Codex" : "Claude Code";
+  // The running process knows best; the poller's links cover an agent that
+  // already exited back to the shell.
+  const link =
+    (await paneLiveSession(paneId, agent, folder ?? null).catch(() => null)) ??
+    (await paneLastSession(paneId, AGENT_HARNESS[agent]).catch(() => null));
+  if (!link?.sessionId) {
+    const fresh = await confirm.ask({
+      title: "Start a new thread instead?",
+      message: `OpenTerm can't tell which ${label} conversation this pane is in, so it can't be opened as a thread. You can start a fresh thread in the same folder.`,
+      confirmLabel: "New thread",
+      cancelLabel: "Cancel",
+    });
+    if (fresh) await tm.newThread(folder);
+    return;
+  }
+  sharedPanes.set(link.sessionId, paneId);
+  const term = panes.get(paneId);
+  const custom = term?.title && !/^(powershell|pwsh|cmd|bash|claude|codex)/i.test(term.title) ? term.title : null;
+  await tm.adopt({ harness: agent, sessionId: link.sessionId, cwd: link.cwd || folder || "", title: custom });
+}
+
 function paneHandlers() {
   return {
+    threadAction: (id: string) => paneThreadAction(id),
+    onOpenInThread: (id: string) => void openPaneInThread(id),
     canRestartAgent: (id: string) => paneAgentCommand(id) !== null,
     onRestartAgent: (id: string) => void restartAgentInPane(id),
     onFocus: (id: string) => {
@@ -1015,6 +1111,7 @@ function paneHandlers() {
       if (!s) return;
       focusedPane.set(s.id, id);
       updateFocusRing();
+      syncSharedPaneOf(id);
     },
     onSplit: (id: string, dir: Dir, duplicate?: boolean) => splitPane(id, dir, duplicate),
     onClose: (id: string) => closePane(id),
@@ -4044,6 +4141,11 @@ async function boot(): Promise<void> {
     mainEl: main,
     appEl: root,
     defaultCwd: () => activeSession()?.cwd ?? null,
+    sessions: () => visibleSessions().map((s) => ({ id: s.id, name: s.name, cwd: s.cwd ?? null })),
+    openSession: (id) => {
+      if (store.state.activeSessionId !== id) setActiveSession(id);
+      updateChrome();
+    },
     pickFolder: async (current) => {
       const picked = await openFolderDialog({ directory: true, defaultPath: current ?? undefined, title: "Choose the thread's folder" });
       return typeof picked === "string" ? picked : null;
@@ -4060,6 +4162,7 @@ async function boot(): Promise<void> {
       titlebar.setTitleOverride(mode === "threads" ? () => threadsMode?.titleInfo() ?? null : null);
       syncAllExternal();
       if (mode === "panes") {
+        for (const sid of stalePanes) void syncSharedPane(sid);
         const s = activeSession();
         if (s) fitSessionSoon(s);
         restorePaneFocus();
@@ -4070,6 +4173,33 @@ async function boot(): Promise<void> {
   threadEngine.onList(() => {
     if (threadsMode?.isThreads()) titlebar.refresh();
   });
+  // Thread and terminal pane take turns on a shared conversation.
+  threadEngine.hooks.onTurnEnd = (rt) => {
+    const sid = rt.meta.sessionId;
+    if (!sid || !rt.meta.linked) return;
+    void (async () => {
+      // Pairings live in memory: after a restart, find the pane by the
+      // conversation its agent is having.
+      if (!sharedPanes.has(sid)) {
+        for (const s of visibleSessions())
+          for (const id of collectLeaves(s.tree)) {
+            const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
+            if (!leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== rt.meta.harness || !panes.get(id)?.started) continue;
+            const live = await paneLiveSession(id, rt.meta.harness, leaf.cwd ?? s.cwd ?? null).catch(() => null);
+            if (live?.sessionId === sid) sharedPanes.set(sid, id);
+          }
+      }
+      if (!sharedPanes.has(sid)) return;
+      stalePanes.add(sid);
+      await syncSharedPane(sid);
+    })();
+  };
+  threadEngine.hooks.blockSend = (rt) => {
+    const sid = rt.meta.sessionId;
+    const paneId = sid ? sharedPanes.get(sid) : undefined;
+    if (!paneId || !paneAgentBusy(paneId)) return null;
+    return `${rt.meta.harness === "codex" ? "Codex" : "Claude"} is still working on this conversation in the terminal. Send your message when it's done; your text is kept.`;
+  };
   setupSidebarResize();
 
   applySettingsLive();

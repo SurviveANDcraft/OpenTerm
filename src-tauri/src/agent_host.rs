@@ -57,6 +57,24 @@ struct HostEvent<'a> {
     code: Option<i32>,
 }
 
+/// Variables a running Claude Code session sets for its own children. An
+/// OpenTerm launched from inside Claude Code (dev runs, say) would pass them on,
+/// and every agent started in a pane or thread would think it is a sub-session:
+/// no transcript, no live session file, nothing to resume or move.
+pub const PARENT_AGENT_ENV: [&str; 11] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SSE_PORT",
+    "CLAUDE_PID",
+    "CLAUDE_EFFORT",
+];
+
 fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
@@ -190,6 +208,9 @@ pub fn agent_host_spawn(
     agent_host_kill(id.clone());
 
     let mut cmd = Command::new(&found.program);
+    for k in PARENT_AGENT_ENV {
+        cmd.env_remove(k);
+    }
     cmd.args(&found.prefix)
         .args(&args)
         .current_dir(dir)
@@ -351,6 +372,60 @@ pub fn thread_journal_append(app: AppHandle, id: String, record: String) -> Resu
     let path = journal_path(&app, &id)?;
     let mut f = OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
     writeln!(f, "{{\"t\":{},\"u\":{}}}", now_ms(), record.replace('\n', " ")).map_err(|e| e.to_string())
+}
+
+/// Replaces a thread's whole journal: a conversation moved in from a terminal
+/// pane arrives as one converted transcript.
+#[tauri::command]
+pub fn thread_journal_write(app: AppHandle, id: String, content: String) -> Result<(), String> {
+    let path = journal_path(&app, &id)?;
+    fs::write(path, content).map_err(|e| e.to_string())
+}
+
+/// The CLI's own transcript of a conversation, by session id: Claude Code's
+/// `~/.claude/projects/<folder>/<id>.jsonl` or Codex's
+/// `~/.codex/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl`. Empty when not found.
+#[tauri::command]
+pub async fn thread_transcript_read(agent: String, session_id: String) -> Result<String, String> {
+    let ok = !session_id.is_empty() && session_id.len() <= 80 && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ok {
+        return Err("Invalid session id".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = home() else { return Ok(String::new()) };
+        let found = if agent == "codex" {
+            fn walk(dir: &Path, depth: usize, suffix: &str) -> Option<PathBuf> {
+                let mut entries: Vec<_> = fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
+                // Newest folders first: the conversation was just in use.
+                entries.sort();
+                entries.reverse();
+                for p in entries {
+                    if p.is_dir() {
+                        if depth < 4 {
+                            if let Some(f) = walk(&p, depth + 1, suffix) {
+                                return Some(f);
+                            }
+                        }
+                    } else if p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(suffix)) {
+                        return Some(p);
+                    }
+                }
+                None
+            }
+            walk(&home.join(".codex").join("sessions"), 0, &format!("{session_id}.jsonl"))
+        } else {
+            let name = format!("{session_id}.jsonl");
+            fs::read_dir(home.join(".claude").join("projects"))
+                .ok()
+                .and_then(|dirs| dirs.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file()))
+        };
+        match found {
+            Some(p) => fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string()),
+            None => Ok(String::new()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

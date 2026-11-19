@@ -13,7 +13,22 @@ export interface ThreadsSidebarHandlers {
   onSelect(id: string, focusItem?: string): void;
   onNew(cwd?: string): void;
   onMenu(id: string, anchor: HTMLElement): void;
+  /** Header menu of a folder group (a session's folder, or only threads'). */
+  onGroupMenu(group: GroupInfo, anchor: HTMLElement): void;
   newChord(): string;
+  /** The Sessions list, so each session's folder shows here as a group. */
+  sessions(): { id: string; name: string; cwd: string | null }[];
+  /** Folder of the session selected in Sessions, marked in the list. */
+  currentCwd(): string | null;
+}
+
+export interface GroupInfo {
+  key: string;
+  cwd: string;
+  label: string;
+  sessionId: string | null;
+  threads: number;
+  hidden: boolean;
 }
 
 type Status = "running" | "waiting" | "error" | "unread" | "idle";
@@ -40,12 +55,29 @@ function esc(s: string): string {
 }
 
 const COLLAPSE_KEY = "openterm.threads.collapsed";
+const HIDDEN_KEY = "openterm.threads.hiddenSessions";
 
 function loadCollapsed(): Set<string> {
   try {
     return new Set(JSON.parse(localStorage.getItem(COLLAPSE_KEY) ?? "[]"));
   } catch {
     return new Set();
+  }
+}
+
+function loadSet(key: string): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(key) ?? "[]"));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSet(key: string, set: Set<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...set]));
+  } catch {
+    /* per-viewer convenience only */
   }
 }
 
@@ -83,6 +115,10 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
   let showArchived = false;
   let lastHtml = "";
   const collapsed = loadCollapsed();
+  /** Folder keys of sessions the user hid from this list. */
+  const hidden = loadSet(HIDDEN_KEY);
+  let showHidden = false;
+  let groupInfo = new Map<string, GroupInfo>();
 
   function openSearch(on: boolean): void {
     searchBox.hidden = !on;
@@ -125,6 +161,18 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
       h.onMenu(more.dataset.more!, more);
       return;
     }
+    const gmore = t.closest<HTMLElement>("[data-group-more]");
+    if (gmore) {
+      e.stopPropagation();
+      const g = groupInfo.get(gmore.dataset.groupMore!);
+      if (g) h.onGroupMenu(g, gmore);
+      return;
+    }
+    if (t.closest("[data-hidden-toggle]")) {
+      showHidden = !showHidden;
+      render();
+      return;
+    }
     const add = t.closest<HTMLElement>("[data-new-in]");
     if (add) {
       e.stopPropagation();
@@ -134,13 +182,15 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
     const head = t.closest<HTMLElement>("[data-group]");
     if (head) {
       const k = head.dataset.group!;
+      // An empty session group has nothing to fold: start its first thread.
+      const g = groupInfo.get(k);
+      if (g && !g.threads) {
+        if (!g.hidden) h.onNew(g.cwd);
+        return;
+      }
       if (collapsed.has(k)) collapsed.delete(k);
       else collapsed.add(k);
-      try {
-        localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...collapsed]));
-      } catch {
-        /* per-viewer convenience only */
-      }
+      saveSet(COLLAPSE_KEY, collapsed);
       render();
       return;
     }
@@ -156,6 +206,21 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
     }
     const row = t.closest<HTMLElement>("[data-thread]");
     if (row) h.onSelect(row.dataset.thread!);
+  });
+
+  // Right-click does what the ⋯ buttons do.
+  list.addEventListener("contextmenu", (e) => {
+    const t = e.target as HTMLElement;
+    const head = t.closest<HTMLElement>("[data-group]");
+    const row = t.closest<HTMLElement>(".ts-item[data-thread]");
+    if (!head && !row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (head) {
+      const g = groupInfo.get(head.dataset.group!);
+      const anchor = head.querySelector<HTMLElement>("[data-group-more]") ?? head;
+      if (g) h.onGroupMenu(g, anchor);
+    } else if (row) h.onMenu(row.dataset.thread!, row.querySelector<HTMLElement>("[data-more]") ?? row);
   });
 
   function matches(rt: Runtime): boolean {
@@ -214,35 +279,88 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
   }
 
   function render(): void {
-    const all = engine.list().filter(matches);
+    // An untouched draft only shows while it's on screen; its folder offers
+    // "Start a thread" otherwise, which reopens it.
+    const draft = (r: Runtime) => !r.meta.stats.turns && !r.meta.sessionId && !r.order.length && r.meta.id !== activeId;
+    const all = engine.list().filter((r) => !draft(r) && matches(r));
     const live = all.filter((r) => !r.meta.archived);
     const archived = all.filter((r) => r.meta.archived);
     const byRecent = (a: Runtime, b: Runtime) => b.meta.updatedAt - a.meta.updatedAt;
     const pinned = live.filter((r) => r.meta.pinned).sort(byRecent);
-    const groups = new Map<string, { label: string; cwd: string; items: Runtime[]; latest: number }>();
+    type Group = { key: string; label: string; cwd: string; items: Runtime[]; latest: number; sessionId: string | null; order: number };
+    const groups = new Map<string, Group>();
+    const sessions = h.sessions();
+    const sessionByKey = new Map<string, { id: string; name: string; order: number }>();
+    sessions.forEach((x, i) => {
+      const k = x.cwd ? folderKey(x.cwd) : "";
+      if (k && !sessionByKey.has(k)) sessionByKey.set(k, { id: x.id, name: x.name, order: i });
+    });
+    const groupFor = (cwd: string): Group => {
+      const k = folderKey(cwd);
+      let g = groups.get(k);
+      if (!g) {
+        const ses = sessionByKey.get(k);
+        g = { key: k, label: ses?.name || folderLabel(cwd), cwd, items: [], latest: 0, sessionId: ses?.id ?? null, order: ses?.order ?? 1e6 };
+        groups.set(k, g);
+      }
+      return g;
+    };
     for (const rt of live.filter((r) => !r.meta.pinned)) {
-      const k = folderKey(rt.meta.cwd);
-      const g = groups.get(k) ?? { label: folderLabel(rt.meta.cwd), cwd: rt.meta.cwd, items: [], latest: 0 };
+      const g = groupFor(rt.meta.cwd);
       g.items.push(rt);
       g.latest = Math.max(g.latest, rt.meta.updatedAt);
-      groups.set(k, g);
     }
+    // Every session's folder is a place to start a thread, even before it has one.
+    const hiddenGroups: Group[] = [];
+    for (const x of sessions) {
+      if (!x.cwd) continue;
+      const k = folderKey(x.cwd);
+      if (groups.has(k) || hiddenGroups.some((g) => g.key === k)) continue;
+      if (query && !(x.name + " " + x.cwd).toLowerCase().includes(query)) continue;
+      if (hidden.has(k)) {
+        hiddenGroups.push({ key: k, label: x.name || folderLabel(x.cwd), cwd: x.cwd, items: [], latest: 0, sessionId: x.id, order: 0 });
+        continue;
+      }
+      groupFor(x.cwd);
+    }
+    const here = h.currentCwd();
+    const hereKey = here ? folderKey(here) : null;
+    groupInfo = new Map();
+    const groupHtml = (g: Group, isHidden: boolean): string => {
+      groupInfo.set(g.key, { key: g.key, cwd: g.cwd, label: g.label, sessionId: g.sessionId, threads: g.items.length, hidden: isHidden });
+      const empty = !g.items.length;
+      const shut = !empty && collapsed.has(g.key) && !query;
+      const tip = g.label === folderLabel(g.cwd) ? g.cwd : `${g.label} · ${g.cwd}`;
+      const cls = ["ts-group", shut ? "collapsed" : "", empty ? "is-empty" : "", isHidden ? "is-hidden" : "", g.key === hereKey ? "is-here" : ""].filter(Boolean).join(" ");
+      const body = empty
+        ? isHidden
+          ? ""
+          : `<button class="ts-start" type="button" data-new-in="${esc(g.cwd)}" data-key="s:${esc(g.key)}">${ic("plus", 11)}<span>Start a thread</span></button>`
+        : g.items.sort(byRecent).map(rowHtml).join("");
+      return `
+        <section class="${cls}" data-key="g:${esc(g.key)}">
+          <div class="ts-group-head" data-group="${esc(g.key)}" title="${esc(empty && !isHidden ? `Start a thread in ${tip}` : tip)}">
+            <span class="ts-group-name">${esc(g.label)}</span>
+            ${g.key === hereKey ? `<span class="ts-here" title="Selected in Sessions"></span>` : ""}
+            ${empty ? "" : `<span class="ts-caret">${ic("caretRight", 8)}</span>`}
+            <span class="ts-group-tools">
+              ${isHidden ? "" : `<span class="ts-group-add" data-new-in="${esc(g.cwd)}" role="button" title="New thread in ${esc(g.label)}">${ic("plus", 12)}</span>`}
+              <span class="ts-group-add" data-group-more="${esc(g.key)}" role="button" title="More">${ic("dots", 12)}</span>
+            </span>
+          </div>
+          <div class="ts-group-body">${body}</div>
+        </section>`;
+    };
+    const sorted = [...groups.values()].sort((a, b) => {
+      // Folders with threads by recent activity, then the other sessions in Sessions order.
+      if (!!a.items.length !== !!b.items.length) return a.items.length ? -1 : 1;
+      return a.items.length ? b.latest - a.latest : a.order - b.order;
+    });
     const parts: string[] = [];
     if (pinned.length)
       parts.push(`<section class="ts-group" data-key="g:pinned"><div class="ts-group-head static"><span class="ts-group-name">Pinned</span></div>${pinned.map(rowHtml).join("")}</section>`);
-    for (const [k, g] of [...groups.entries()].sort((a, b) => b[1].latest - a[1].latest)) {
-      const shut = collapsed.has(k) && !query;
-      parts.push(`
-        <section class="ts-group ${shut ? "collapsed" : ""}" data-key="g:${esc(k)}">
-          <div class="ts-group-head" data-group="${esc(k)}" title="${esc(g.cwd)}">
-            <span class="ts-group-name">${esc(g.label)}</span>
-            <span class="ts-caret">${ic("caretRight", 8)}</span>
-            <span class="ts-group-add" data-new-in="${esc(g.cwd)}" role="button" title="New thread in ${esc(g.label)}">${ic("plus", 12)}</span>
-          </div>
-          <div class="ts-group-body">${g.items.sort(byRecent).map(rowHtml).join("")}</div>
-        </section>`);
-    }
-    if (!live.length && !archived.length) {
+    for (const g of sorted) parts.push(groupHtml(g, false));
+    if (!live.length && !archived.length && !groups.size) {
       parts.push(
         query
           ? `<div class="ts-empty">No threads match “${esc(query)}”.</div>`
@@ -252,6 +370,10 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
     if (archived.length) {
       parts.push(`<button class="ts-archived-toggle" data-archived-toggle type="button"><span>Archived · ${archived.length}</span><span class="ts-caret ${showArchived ? "open" : ""}">${ic("caretRight", 8)}</span></button>`);
       if (showArchived) parts.push(`<section class="ts-group archived" data-key="g:archived">${archived.sort(byRecent).map(rowHtml).join("")}</section>`);
+    }
+    if (hiddenGroups.length) {
+      parts.push(`<button class="ts-archived-toggle" data-hidden-toggle type="button"><span>Hidden sessions · ${hiddenGroups.length}</span><span class="ts-caret ${showHidden ? "open" : ""}">${ic("caretRight", 8)}</span></button>`);
+      if (showHidden) for (const g of hiddenGroups) parts.push(groupHtml(g, true));
     }
     const html = parts.join("");
     if (html !== lastHtml) {
@@ -275,6 +397,13 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
     },
     focusSearch(): void {
       openSearch(true);
+    },
+    /** Hides (or shows again) a session's folder in this list. */
+    setHidden(key: string, on: boolean): void {
+      if (on) hidden.add(key);
+      else hidden.delete(key);
+      saveSet(HIDDEN_KEY, hidden);
+      render();
     },
   };
 }

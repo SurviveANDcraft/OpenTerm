@@ -908,6 +908,16 @@ body.resizing-sidebar .sidebar {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
 }
 
+.context-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.context-menu-sep[hidden] {
+  display: none;
+}
+
 .rename-input {
   flex: 1;
   min-width: 0;

@@ -55,6 +55,13 @@ export function paneLastSession(
   return invoke("pane_last_session", { paneId, harness });
 }
 
+/** The conversation the agent in a pane is having right now, read from the
+ *  running process (Claude Code's live session file; Codex's newest rollout
+ *  for the folder). Null when no agent runs there. */
+export function paneLiveSession(paneId: string, agent: string, cwd: string | null): Promise<PaneSessionLink | null> {
+  return invoke<PaneSessionLink | null>("pane_live_session", { paneId, agent, cwd });
+}
+
 export function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const arr = new Uint8Array(bin.length);
