@@ -53,6 +53,7 @@ mod git;
 mod github;
 mod harness;
 mod media;
+mod myexplorer;
 mod search;
 mod secrets;
 mod shell_integration;
@@ -1015,8 +1016,14 @@ fn write_text_file(path: String, content: String) -> Result<(), String> {
 /// file browser's "Open in Explorer" context-menu action.
 #[tauri::command]
 fn reveal_in_explorer(path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    // Explorer parses its own command line: `/select,` must stay outside the
+    // quotes, and the path needs backslashes. Rust's own quoting wraps the
+    // whole `/select,C: b` token once the path has a space, and Explorer
+    // then ignores it and opens its default folder.
+    let path = myexplorer::windows_path(&path);
     std::process::Command::new("explorer")
-        .arg(format!("/select,{path}"))
+        .raw_arg(format!("/select,\"{path}\""))
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -1929,6 +1936,8 @@ fn main() {
             paths_kind,
             write_text_file,
             reveal_in_explorer,
+            myexplorer::myexplorer_installed,
+            myexplorer::open_in_myexplorer,
             open_url,
             rename_path,
             delete_path,

@@ -351,10 +351,14 @@ export function createExplorer(handlers: ExplorerHandlers) {
   let filterToken = 0;
   let filterTimer = 0;
 
-  // Right-click menu for a tree row (Open in Explorer / Copy Path / Rename /
-  // Delete) — one shared instance, repositioned and re-targeted on open.
+  // Right-click menu for a tree row (Open in MyExplorer / Open in Explorer /
+  // Copy Path / Rename / Delete) — one shared instance, repositioned and
+  // re-targeted on open.
   const ctxMenu = document.createElement("div");
   ctxMenu.className = "context-menu";
+  const ctxMyExplorer = document.createElement("button");
+  ctxMyExplorer.className = "context-menu-item";
+  ctxMyExplorer.textContent = "Open in MyExplorer";
   const ctxReveal = document.createElement("button");
   ctxReveal.className = "context-menu-item";
   ctxReveal.textContent = "Open in Explorer";
@@ -367,7 +371,17 @@ export function createExplorer(handlers: ExplorerHandlers) {
   const ctxDelete = document.createElement("button");
   ctxDelete.className = "context-menu-item danger";
   ctxDelete.textContent = "Delete";
-  ctxMenu.append(ctxReveal, ctxCopy, ctxRename, ctxDelete);
+  ctxMenu.append(ctxMyExplorer, ctxReveal, ctxCopy, ctxRename, ctxDelete);
+  let myExplorerInstalled = true;
+  /** Without MyExplorer the first entry installs it (setup wizard), then opens. */
+  function syncMyExplorerItem(): void {
+    ctxMyExplorer.textContent = myExplorerInstalled ? "Open in MyExplorer" : "Install MyExplorer & Open";
+  }
+  void invoke<boolean>("myexplorer_installed").then((on) => {
+    myExplorerInstalled = on;
+    syncMyExplorerItem();
+  }).catch(() => {});
+  let installingMyExplorer = false;
   document.body.appendChild(ctxMenu);
 
   let ctxNode: TreeNode | null = null;
@@ -379,6 +393,11 @@ export function createExplorer(handlers: ExplorerHandlers) {
 
   function openCtxMenu(node: TreeNode, x: number, y: number): void {
     ctxNode = node;
+    // Re-checked on every open: it may have been installed or removed since.
+    void invoke<boolean>("myexplorer_installed").then((on) => {
+      myExplorerInstalled = on;
+      syncMyExplorerItem();
+    }).catch(() => {});
     ctxMenu.style.top = `${y}px`;
     ctxMenu.style.left = `${x}px`;
     ctxMenu.classList.add("visible");
@@ -387,6 +406,28 @@ export function createExplorer(handlers: ExplorerHandlers) {
     if (r.bottom > window.innerHeight - 8) ctxMenu.style.top = `${y - r.height}px`;
   }
 
+  ctxMyExplorer.addEventListener("click", () => {
+    const node = ctxNode;
+    closeCtxMenu();
+    if (!node || installingMyExplorer) return;
+    if (!myExplorerInstalled) {
+      installingMyExplorer = true;
+      status.textContent = "Downloading MyExplorer…";
+    }
+    void invoke<boolean>("open_in_myexplorer", { path: node.entry.path })
+      .then((opened) => {
+        if (opened) myExplorerInstalled = true;
+        syncMyExplorerItem();
+        if (installingMyExplorer) status.textContent = opened ? "" : "MyExplorer wasn't installed";
+      })
+      .catch((e) => {
+        console.error("Open in MyExplorer failed:", e);
+        status.textContent = `MyExplorer: ${e}`;
+      })
+      .finally(() => {
+        installingMyExplorer = false;
+      });
+  });
   ctxReveal.addEventListener("click", () => {
     const node = ctxNode;
     closeCtxMenu();
