@@ -629,12 +629,15 @@
   animation: th-wait-ring 1.6s ease-out infinite;
 }
 
-/* Live Codex sync with a pane (beta): a quiet tag beside the title. */
-.tv-beta {
+/* Live with a terminal pane: a quiet tag beside the title. */
+.tv-live {
   flex: none;
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px 1px 6px;
   border: 1px solid var(--th-line-2);
-  border-radius: 5px;
+  border-radius: 999px;
   color: var(--th-dim);
   font-size: 10.5px;
   font-weight: 600;
@@ -643,9 +646,85 @@
   cursor: default;
 }
 
-.tv-beta[hidden],
+.tv-live i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--th-run);
+  opacity: 0.85;
+}
+
+.tv-live[hidden],
 .tv-live-dot[hidden] {
   display: none;
+}
+
+/* Settings that belong to the live pane's Claude Code. */
+.tv-pick.is-pane {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The live pane is waiting on the user (a permission, a question). */
+.tv-pane-ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--th-line-2);
+  border-radius: 10px;
+  background: var(--th-surface);
+  font-size: 12.5px;
+  color: var(--th-ink);
+}
+
+.tv-pane-ask[hidden] {
+  display: none;
+}
+
+.tv-pane-ask-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-wait);
+}
+
+.tv-pane-ask-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tv-pane-ask-text b {
+  font-weight: 600;
+}
+
+.tv-pane-ask-text span {
+  color: var(--th-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tv-pane-ask-go {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--th-line-2);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tv-pane-ask-go:hover {
+  background: var(--th-fill-2);
 }
 
 .tv-head-actions {

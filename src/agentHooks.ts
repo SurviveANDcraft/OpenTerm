@@ -537,11 +537,32 @@ export interface PaneHookState {
   working: boolean;
   /** A permission or question is open. */
   asking: boolean;
+  /** The open ask, described (the most specific one when there are several). */
+  ask: { kind: "permission" | "question"; tool: string | null; detail: string | null } | null;
   subagents: number;
 }
 
 export function paneHookState(id: string): PaneHookState | null {
   const p = panes.get(id);
   if (!p || !enabled) return null;
-  return { agent: p.agent, sessionId: p.root, working: p.working, asking: p.asks.size > 0, subagents: p.subagents.size };
+  const asks = [...p.asks.values()];
+  const ask = [...asks].reverse().find((a) => a.exact) ?? asks[asks.length - 1] ?? null;
+  return {
+    agent: p.agent,
+    sessionId: p.root,
+    working: p.working,
+    asking: asks.length > 0,
+    ask: ask && { kind: ask.kind, tool: ask.tool, detail: ask.detail },
+    subagents: p.subagents.size,
+  };
+}
+
+/** The pane's agent stopped its turn without a Stop hook (Claude Code runs
+ *  none when Esc interrupts it): it is at rest again. */
+export function settlePaneHook(id: string): void {
+  const p = panes.get(id);
+  if (!p || (!p.working && !p.asks.size)) return;
+  p.working = false;
+  p.asks.clear();
+  render(id);
 }

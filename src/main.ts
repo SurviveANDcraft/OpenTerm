@@ -122,8 +122,8 @@ import { trash } from "./trash";
 import { createTrashToast } from "./trashToast";
 import { buildGithubReviewPrompt, checkGithubStatus, GitStatusResult } from "./git";
 import { fetchLivePaneHarnesses, forgetPaneUsage } from "./usage";
-import { onAgentHookEvent, paneHookState, syncAgentHooks } from "./agentHooks";
-import { claudeIdleAt, noteClaudePaneOutput, reloadClaudeInPlace, type ReloadResult } from "./claudePaneReload";
+import { onAgentHookEvent, paneHookState, settlePaneHook, syncAgentHooks } from "./agentHooks";
+import { claudeIdleAt, noteClaudePaneOutput, promptFree, readClaudePrompt, reloadClaudeInPlace, type ReloadResult } from "./claudePaneReload";
 import { createFileViewerPanel } from "./editor";
 import {
   PaneFile,
@@ -151,11 +151,12 @@ import { createThreadsMode } from "./threads/mode";
 import { initAppTools } from "./threads/appTools";
 import { engine as threadEngine } from "./threads/engine";
 import type { Runtime } from "./threads/runtime";
+import type { PaneLink } from "./threads/engine";
 import { codexLive } from "./threads/live";
 import { threadsSettings } from "./threads/toolGroups";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openExternalUrl } from "./terminals";
-import { playAttentionChime } from "./attention";
+import { playAttentionChime, screenShowsWorking } from "./attention";
 
 /** Ceiling on how much of a terminal's tail can be handed over on an Alt+drag
  *  context drop. The actual amount used is min(this, the pane's scrollback
@@ -1172,26 +1173,303 @@ function sharedSessionOf(paneId: string): string | null {
   return null;
 }
 
-// A shared pane that finished its own turn lets a waiting sync run, and the
-// thread picks up what the pane said right away (which also restarts the
-// thread's agent, so it can't answer from the old state either).
+// ------------------------------------------------------------ live Claude panes
+//
+// A thread and a pane running Claude Code on the same conversation are live
+// with each other: the thread streams the pane's turns in from its transcript
+// as they're written, and the thread's messages are typed into the pane, so
+// there is only ever one Claude writing the conversation. The quit-and-resume
+// sync above stays for what can't be typed (images) and for a pane that isn't
+// free (a draft, a dialog).
+
+/** The thread on a conversation, if any. */
+function threadOn(sid: string): Runtime | null {
+  return threadEngine.list().find((r) => r.meta.sessionId === sid) ?? null;
+}
+
+/** A pane's agent is on `sid`, a thread's conversation: pair them. A Claude
+ *  thread goes live with the pane. */
+function pairPane(sid: string, paneId: string): void {
+  for (const [s, p] of [...sharedPanes]) if (p === paneId && s !== sid) unpairPane(s);
+  sharedPanes.set(sid, paneId);
+  const rt = threadOn(sid);
+  if (rt?.meta.harness === "claude") void threadEngine.follow(rt).then(renderLiveBadges);
+}
+
+/** The pane left the conversation (closed, /clear, /resume of another). */
+function unpairPane(sid: string): void {
+  const paneId = sharedPanes.get(sid);
+  sharedPanes.delete(sid);
+  stalePanes.delete(sid);
+  const rt = threadOn(sid);
+  if (rt) threadEngine.unfollow(rt);
+  // Nothing to catch up with any more: whatever was held goes through.
+  const term = paneId ? panes.get(paneId) : undefined;
+  if (term && !syncingPanes.has(paneId!)) {
+    term.setSyncStatus(null);
+    void term.releaseInput(true);
+  }
+  renderLiveBadges();
+}
+
+/** The pane a Claude thread is live with: its Claude Code is up and on the
+ *  thread's conversation. */
+function livePaneOf(rt: Runtime): string | null {
+  const sid = rt.meta.sessionId;
+  const paneId = sid ? sharedPanes.get(sid) : undefined;
+  const term = paneId ? panes.get(paneId) : undefined;
+  if (!sid || !paneId || !term?.started || isShellPrompt(paneId)) return null;
+  const hook = paneHookState(paneId);
+  if (hook) return hook.agent === "claude" && hook.sessionId === sid ? paneId : null;
+  // Hooks off: the conversation the process last reported being on.
+  return term.agent === "claude" && hooklessSession.get(paneId) === sid ? paneId : null;
+}
+
+/** Without hooks, which conversation each pane's Claude Code is on, read from
+ *  the session file it keeps per process (it follows /clear and /resume). */
+const hooklessSession = new Map<string, string | null>();
+
+async function readHooklessSession(paneId: string): Promise<string | null> {
+  const sid = (await paneLiveSession(paneId, "claude", null).catch(() => null))?.sessionId ?? null;
+  hooklessSession.set(paneId, sid);
+  return sid;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function until(test: () => boolean, timeout: number): Promise<boolean> {
+  const end = performance.now() + timeout;
+  for (;;) {
+    if (test()) return true;
+    if (performance.now() > end) return false;
+    await pause(16);
+  }
+}
+
+const claudePaneLink: PaneLink = {
+  attached: (rt) => !!livePaneOf(rt),
+
+  async ready(rt, ms) {
+    const end = Date.now() + ms;
+    let draftSince = 0;
+    for (;;) {
+      const paneId = livePaneOf(rt);
+      if (!paneId) return false;
+      const term = panes.get(paneId)!;
+      // Behind the thread (a sync is due or running): typing would fork it.
+      const behind = syncingPanes.has(paneId) || stalePanes.has(rt.meta.sessionId!);
+      if (!behind && !paneAgentBusy(paneId)) {
+        const box = claudeIdleAt(paneId, term, rt.meta.sessionId!);
+        // Without hooks, make sure it's still this conversation right before.
+        if (promptFree(box, term)) return !!paneHookState(paneId) || (await readHooklessSession(paneId)) === rt.meta.sessionId;
+        // The user's own draft: leave it alone.
+        if (box) {
+          draftSince ||= Date.now();
+          if (Date.now() - draftSince > 300) return false;
+        }
+      }
+      if (Date.now() > end) return false;
+      await pause(40);
+    }
+  },
+
+  async type(rt, text, beforeSubmit) {
+    const paneId = livePaneOf(rt);
+    const term = paneId ? panes.get(paneId) : undefined;
+    if (!paneId || !term) return false;
+    const before = readClaudePrompt(term.screenRows())?.rows.join("\n") ?? "";
+    // Pasted, not typed: nothing in it acts as a key (a leading "!", Tab, an
+    // Enter between lines).
+    await writePty(paneId, `\x1b[200~${text.replace(/\r\n?/g, "\n")}\x1b[201~`);
+    const shown = await until(() => {
+      const box = readClaudePrompt(term.screenRows());
+      return !!box && !box.empty && box.rows.join("\n") !== before;
+    }, 2000);
+    if (!shown) return false;
+    beforeSubmit();
+    await pause(30);
+    await writePty(paneId, "\r");
+    return true;
+  },
+
+  interrupt(rt) {
+    const paneId = livePaneOf(rt);
+    if (paneId) void writePty(paneId, "\x1b");
+  },
+
+  turnEnded(rt, interrupted) {
+    // Esc runs no Stop hook: without this the pane would look busy until its
+    // next turn.
+    const sid = rt.meta.sessionId;
+    const paneId = sid ? sharedPanes.get(sid) : undefined;
+    if (interrupted && paneId) settlePaneHook(paneId);
+  },
+
+  working(rt) {
+    const paneId = livePaneOf(rt);
+    if (!paneId) return false;
+    const hook = paneHookState(paneId);
+    return hook ? hook.working || hook.asking : screenShowsWorking(paneId);
+  },
+
+  asking(rt) {
+    const paneId = livePaneOf(rt);
+    const ask = paneId ? paneHookState(paneId)?.ask : null;
+    if (!ask) return null;
+    return {
+      title: ask.kind === "question" ? "Claude Code has a question for you in the terminal" : "Claude Code is asking for permission in the terminal",
+      detail: ask.tool && ask.detail ? `${ask.tool}: ${ask.detail}` : ask.detail ?? ask.tool,
+    };
+  },
+
+  reveal(rt) {
+    const paneId = livePaneOf(rt) ?? (rt.meta.sessionId ? sharedPanes.get(rt.meta.sessionId) : undefined);
+    if (!paneId || !panes.has(paneId)) return;
+    void Promise.resolve(threadsMode?.setMode("panes")).then(() => goToPane(paneId));
+  },
+};
+
+/** Panes showing the "Live" tag. */
+let liveBadgePanes = new Set<string>();
+
+function renderLiveBadges(): void {
+  const on = new Set<string>();
+  for (const [sid, paneId] of sharedPanes) {
+    const rt = threadOn(sid);
+    if (rt?.meta.harness === "claude" ? threadEngine.isLive(rt) : codexLive.paneOf(sid) === paneId) on.add(paneId);
+  }
+  for (const id of liveBadgePanes) if (!on.has(id)) panes.get(id)?.setLiveSync(false);
+  for (const id of on) panes.get(id)?.setLiveSync(true);
+  liveBadgePanes = on;
+}
+
+/** Finds the pane a thread's conversation is open in, pairing them. */
+async function findSharedPaneFor(rt: Runtime): Promise<string | null> {
+  const sid = rt.meta.sessionId;
+  if (!sid) return null;
+  if (!sharedPanes.has(sid)) {
+    for (const s of visibleSessions())
+      for (const id of collectLeaves(s.tree)) {
+        const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
+        if (!panes.get(id)?.started) continue;
+        // Exact from the hooks when they're on; the process otherwise.
+        const hook = paneHookState(id);
+        if (hook ? hook.agent !== rt.meta.harness : !leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== rt.meta.harness) continue;
+        const live = hook ? { sessionId: hook.sessionId } : await paneLiveSession(id, rt.meta.harness, leaf?.cwd ?? s.cwd ?? null).catch(() => null);
+        if (live?.sessionId !== sid) continue;
+        if (rt.meta.harness === "claude") pairPane(sid, id);
+        else sharedPanes.set(sid, id);
+      }
+  }
+  return sharedPanes.get(sid) ?? null;
+}
+
+/** Pairs every pane whose Claude Code is on a thread's conversation. */
+async function discoverSharedPanes(): Promise<void> {
+  for (const s of visibleSessions())
+    for (const id of collectLeaves(s.tree)) {
+      if (!panes.get(id)?.started) continue;
+      const hook = paneHookState(id);
+      let sid: string | null = hook?.agent === "claude" ? hook.sessionId : null;
+      if (!hook) {
+        const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
+        if (!leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== "claude") continue;
+        sid = (await paneLiveSession(id, "claude", leaf.cwd ?? s.cwd ?? null).catch(() => null))?.sessionId ?? null;
+      }
+      const rt = sid ? threadOn(sid) : null;
+      if (!sid || rt?.meta.harness !== "claude") continue;
+      if (sharedPanes.get(sid) !== id) pairPane(sid, id);
+      else if (!threadEngine.following(rt)) void threadEngine.follow(rt);
+    }
+}
+
+// Pairs follow the pane's agent: a conversation it starts or resumes that a
+// thread has pairs it, one it leaves unpairs it. A pane that finished its own
+// turn lets a waiting sync run, and the thread picks up what it said.
 onAgentHookEvent((ev) => {
-  if (ev.event !== "stop") return;
-  const sid = sharedSessionOf(ev.paneId);
+  const paneId = ev.paneId;
+  // (Not the stub session an in-place reload passes through.)
+  if (ev.agent === "claude" && ev.event === "sessionstart" && !syncingPanes.has(paneId) && paneHookState(paneId)?.sessionId === ev.sessionId) {
+    const was = sharedSessionOf(paneId);
+    if (was && was !== ev.sessionId) unpairPane(was);
+    if (was !== ev.sessionId && threadOn(ev.sessionId)?.meta.harness === "claude") pairPane(ev.sessionId, paneId);
+  }
+  const sid = sharedSessionOf(paneId);
   if (!sid) return;
+  const rt = threadOn(sid);
+  // The thread mirrors what the pane is up to (working, asking).
+  if (rt?.meta.harness === "claude") {
+    rt.emit({ t: "status" });
+    renderLiveBadges();
+  }
+  if (ev.event !== "stop") return;
   if (stalePanes.has(sid)) {
     void syncSharedPane(sid);
     return;
   }
-  if (ev.sessionId !== sid) return;
-  const rt = threadEngine.list().find((r) => r.meta.sessionId === sid && r.meta.linked);
-  if (rt && !rt.busy) void threadEngine.refreshFromTranscript(rt).catch(() => false);
+  if (ev.sessionId !== sid || !rt) return;
+  if (threadEngine.following(rt)) threadEngine.kick(rt);
+  else if (!rt.busy && rt.meta.linked) void threadEngine.refreshFromTranscript(rt).catch(() => false);
 });
+
+/** Live state the hooks don't announce: a pane closed, Claude Code quit or
+ *  started without hooks. */
+const wasLive = new Map<string, boolean>();
+let hooklessTick = 0;
+/** Since when a paired pane's hooks say "working" while its screen shows
+ *  Claude Code idle at its prompt. */
+const idleOnScreen = new Map<string, number>();
+window.setInterval(() => {
+  for (const [sid, paneId] of [...sharedPanes]) {
+    const term = panes.get(paneId);
+    if (!term) {
+      unpairPane(sid);
+      continue;
+    }
+    // A turn that ended without its Stop hook (an interrupt, a crash in a
+    // hook) leaves the hooks saying "working" forever: trust the screen once
+    // it has shown the idle prompt for a while.
+    const hook = paneHookState(paneId);
+    const idle = hook?.agent === "claude" && hook.working && !hook.asking && !screenShowsWorking(paneId) && !!readClaudePrompt(term.screenRows());
+    if (!idle) idleOnScreen.delete(paneId);
+    else if (!idleOnScreen.has(paneId)) idleOnScreen.set(paneId, Date.now());
+    else if (Date.now() - idleOnScreen.get(paneId)! > 2500) {
+      idleOnScreen.delete(paneId);
+      settlePaneHook(paneId);
+    }
+    // A sync left waiting on a turn that never reported its end.
+    if (stalePanes.has(sid) && !syncingPanes.has(paneId) && !threadBusyOn(sid) && !paneAgentBusy(paneId)) void syncSharedPane(sid);
+  }
+  // Hooks off: follow which conversation each Claude pane is on.
+  hooklessTick = (hooklessTick + 1) % 3;
+  for (const [id, term] of panes) {
+    if (term.agent !== "claude" || paneHookState(id)) {
+      hooklessSession.delete(id);
+      continue;
+    }
+    const paired = sharedSessionOf(id);
+    if (!paired && hooklessTick) continue;
+    void readHooklessSession(id).then((sid) => {
+      if (paired && sid !== paired && !syncingPanes.has(id)) unpairPane(paired);
+      if (sid && sid !== paired && threadOn(sid)?.meta.harness === "claude") pairPane(sid, id);
+    });
+  }
+  for (const rt of threadEngine.list()) {
+    if (rt.meta.harness !== "claude") continue;
+    const live = threadEngine.isLive(rt);
+    if ((wasLive.get(rt.meta.id) ?? false) !== live) {
+      wasLive.set(rt.meta.id, live);
+      rt.emit({ t: "meta" });
+      rt.emit({ t: "status" });
+    }
+  }
+  renderLiveBadges();
+}, 1000);
 
 /** Codex conversations whose pane is being moved onto the shared server. */
 const codexGoingLive = new Set<string>();
 
-/** Live Codex sync (beta): puts a pane's Codex on the shared app-server the
+/** Live Codex sync: puts a pane's Codex on the shared app-server the
  *  thread attaches to, so each sees the other's turns as they happen and the
  *  pane never needs the restart sync again. A pane started plain is restarted
  *  once, at its first idle moment; one already there just stays. False when
@@ -1229,7 +1507,7 @@ async function goLiveCodex(paneId: string, sid: string): Promise<boolean> {
   }
 }
 
-/** Live Codex sync (beta): the `--remote …` flags for a pane resuming a Codex
+/** Live Codex sync: the `--remote …` flags for a pane resuming a Codex
  *  conversation, or null to resume it plain. Any conversation a thread has
  *  (or the shared server is up for) attaches to the server: a plain `codex
  *  resume` would find it open there and lock itself out. */
@@ -1281,6 +1559,7 @@ async function openPaneInThread(paneId: string): Promise<void> {
   const custom = term?.title && !/^(powershell|pwsh|cmd|bash|claude|codex)/i.test(term.title) ? term.title : null;
   await tm.adopt({ harness: agent, sessionId: link.sessionId, cwd: link.cwd || folder || "", title: custom });
   if (agent === "codex") void goLiveCodex(paneId, link.sessionId);
+  else pairPane(link.sessionId, paneId);
 }
 
 function paneHandlers() {
@@ -3795,6 +4074,8 @@ async function resumeChat(agent: string, chatId: string, cwd: string): Promise<v
   rerender(session);
   requestAnimationFrame(() => focusPane(newId));
   store.save(true);
+  // A thread's conversation continued here: the two stay in step from now on.
+  if (base === "claude" && threadOn(chatId)) pairPane(chatId, newId);
 }
 
 const searchModal = createSearchModal({
@@ -4376,27 +4657,23 @@ async function boot(): Promise<void> {
   // Thread and terminal pane take turns on a shared conversation.
   /** Pairings live in memory: after a restart, find the pane by the
    *  conversation its agent is having. */
-  const findSharedPane = async (rt: Runtime): Promise<string | null> => {
-    const sid = rt.meta.sessionId;
-    if (!sid || !rt.meta.linked) return null;
-    if (!sharedPanes.has(sid)) {
-      for (const s of visibleSessions())
-        for (const id of collectLeaves(s.tree)) {
-          const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
-          if (!leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== rt.meta.harness || !panes.get(id)?.started) continue;
-          // Exact from the hooks when they're on; the process otherwise.
-          const hook = paneHookState(id);
-          const live = hook ? { sessionId: hook.sessionId } : await paneLiveSession(id, rt.meta.harness, leaf.cwd ?? s.cwd ?? null).catch(() => null);
-          if (live?.sessionId === sid) sharedPanes.set(sid, id);
-        }
-    }
-    return sharedPanes.get(sid) ?? null;
+  const findSharedPane = findSharedPaneFor;
+  threadEngine.paneLink = claudePaneLink;
+  threadEngine.hooks.onSelect = (rt) => {
+    if (rt.meta.harness === "claude" && rt.meta.sessionId && !threadEngine.following(rt)) void findSharedPane(rt);
   };
+  // Pairings live in memory: after a start or a reload, find the panes again
+  // (the hooks replay their state first).
+  void threadEngine.init().then(() => {
+    window.setTimeout(discoverSharedPanes, 1500);
+    window.setTimeout(discoverSharedPanes, 6000);
+  });
   // From the first word the thread writes, the pane is behind: hold its input
   // so nothing it sends can branch the conversation.
   threadEngine.hooks.onTurnStart = (rt) => {
-    // A live Codex pane sees the turn as it happens: nothing to hold.
-    if (threadEngine.isLive(rt)) return;
+    // A live Codex pane sees the turn as it happens, and a live Claude pane
+    // is the one running it: nothing to hold.
+    if (rt.a.paneTurn || (rt.meta.harness === "codex" && threadEngine.isLive(rt))) return;
     const hold = (paneId: string | null) => {
       if (!paneId || !rt.meta.sessionId) return;
       stalePanes.add(rt.meta.sessionId);
@@ -4414,6 +4691,8 @@ async function boot(): Promise<void> {
       return it?.kind === "user" && !!it.queued;
     });
     if (!sid || !rt.meta.linked || queued) return;
+    // The pane ran this turn itself: it's already up to date.
+    if (rt.a.paneTurn) return;
     void (async () => {
       if (!(await findSharedPane(rt))) return;
       // Live Codex sync: the pane saw the turn as it happened.
@@ -4425,9 +4704,14 @@ async function boot(): Promise<void> {
   threadEngine.hooks.blockSend = (rt) => {
     const sid = rt.meta.sessionId;
     const paneId = sid ? sharedPanes.get(sid) : undefined;
+    // Live: the message waits its turn in the queue and is typed in after.
+    if (threadEngine.following(rt)) return null;
     if (!paneId || !paneAgentBusy(paneId)) return null;
     return `${rt.meta.harness === "codex" ? "Codex" : "Claude"} is still working on this conversation in the terminal. Send your message when it's done; your text is kept.`;
   };
+  // Dev builds only: a handle for poking at the sync from the devtools.
+  if ((import.meta as any).env?.DEV)
+    (window as any).__ot = { panes, sharedPanes, stalePanes, threadEngine, paneHookState, paneLiveSession, sessionOfPane, writePty, openPaneInThread, store, codexLive, threadsMode: () => threadsMode };
   setupSidebarResize();
 
   applySettingsLive();

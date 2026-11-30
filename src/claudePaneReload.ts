@@ -22,6 +22,9 @@ import { paneLiveSession, writePty } from "./pty";
 export interface ReloadPane {
   screenRows(): string[];
   readonly term: { cols: number };
+  /** False when nothing was typed since the last Enter: text in the input box
+   *  is then something Claude Code drew there (a suggested next prompt). */
+  readonly typedSinceSubmit?: boolean;
 }
 
 export type ReloadResult =
@@ -95,6 +98,12 @@ export function draftText(rows: string[], cols: number): string {
 /** Pasted-text and image chips can't be typed back as text. */
 function hasPlaceholder(rows: string[]): boolean {
   return rows.some((r) => /\[(?:Pasted text|Image) #\d+/.test(r));
+}
+
+/** The input box is free to type into: empty, or showing only text Claude
+ *  Code put there itself. */
+export function promptFree(p: ClaudePrompt | null, pane: ReloadPane): boolean {
+  return !!p && (p.empty || pane.typedSinceSubmit === false);
 }
 
 // ------------------------------------------------------------- waiting
@@ -173,14 +182,17 @@ export async function reloadClaudeInPlace(paneId: string, pane: ReloadPane, sess
   if (!on) return { ok: false, retry: false, why: "no Claude Code session in the pane" };
   const prompt = claudeIdleAt(paneId, pane, sessionId);
   if (!prompt) return { ok: false, retry: true, why: "not at the prompt" };
-  const draft = prompt.empty ? null : prompt.rows;
+  const draft = promptFree(prompt, pane) ? null : prompt.rows;
 
   // 1. Clear the draft. Only when there is one: Ctrl+C on an empty prompt
   //    arms "press again to exit". Claude keeps the cleared text in its
   //    prompt history, so it's never lost outright.
   if (draft) {
     void writePty(paneId, "\x03");
-    if (!(await until(() => !!readClaudePrompt(pane.screenRows())?.empty, 1500)))
+    const before = draft.join("\n");
+    const cleared = await until(() => !!readClaudePrompt(pane.screenRows())?.empty, 1500);
+    // Text Ctrl+C leaves standing was never a draft (a suggestion it drew).
+    if (!cleared && readClaudePrompt(pane.screenRows())?.rows.join("\n") !== before)
       return { ok: false, retry: false, why: "draft didn't clear" };
   }
 
@@ -193,7 +205,7 @@ export async function reloadClaudeInPlace(paneId: string, pane: ReloadPane, sess
   if (!stub) return { ok: false, retry: false, why: "/clear didn't take" };
   // Let it finish drawing the empty screen before typing on it.
   await quiet(paneId, 60, 1500);
-  if (!(await until(() => !!readClaudePrompt(pane.screenRows())?.empty, 1500)))
+  if (!(await until(() => promptFree(readClaudePrompt(pane.screenRows()), pane), 1500)))
     return { ok: false, retry: false, why: "no prompt after /clear" };
 
   // 3. /resume <id>: back on the conversation, with the thread's turns.
@@ -210,11 +222,14 @@ export async function reloadClaudeInPlace(paneId: string, pane: ReloadPane, sess
   });
   const back = await resumed.done;
   failed = true;
-  void invoke("claude_stub_transcript_delete", { sessionId: stub }).catch(() => {});
+  // Claude Code may write the stub's file as it leaves it: once more later.
+  const dropStub = () => void invoke("claude_stub_transcript_delete", { sessionId: stub }).catch(() => {});
+  dropStub();
+  window.setTimeout(dropStub, 4000);
   if (!back) return { ok: false, retry: false, why: "/resume didn't take" };
   // A long history paints in bursts after the prompt box is already up.
   await quiet(paneId, 160, 4000);
-  if (!(await until(() => !!readClaudePrompt(pane.screenRows())?.empty, 2000)))
+  if (!(await until(() => promptFree(readClaudePrompt(pane.screenRows()), pane), 2000)))
     return { ok: false, retry: false, why: "no prompt after /resume" };
 
   // 4. The draft goes back where it was.

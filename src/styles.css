@@ -1874,8 +1874,8 @@ body.resizing-y .pane {
   display: flex;
 }
 
-/* Live Codex sync (beta) with a thread: a quiet tag, not a call to action. */
-.pane-beta {
+/* Live with a thread: a quiet tag, not a call to action. */
+.pane-live {
   flex: none;
   height: 15px;
   padding: 0 5px;
@@ -1885,14 +1885,13 @@ body.resizing-y .pane {
   color: var(--text-dim);
   font-size: 9.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   line-height: 13px;
-  text-transform: uppercase;
   cursor: default;
 }
 
-.pane-beta[hidden],
-.pane.folded .pane-beta {
+.pane-live[hidden],
+.pane.folded .pane-live {
   display: none;
 }
 

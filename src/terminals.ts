@@ -238,7 +238,7 @@ export class PaneTerm {
    *  otherwise the shell underneath it. See renderPaneIcon. */
   private agentIcon: HTMLElement;
   private agentBrand: AgentBrand | null = null;
-  /** "Beta" tag while this pane's Codex is live-synced with a thread. */
+  /** "Live" tag while this pane's agent is live-synced with a thread. */
   private liveBadge: HTMLElement;
   private liveSync = false;
   /** Set once the PTY is spawned, from the shell it was actually started with;
@@ -291,6 +291,9 @@ export class PaneTerm {
   /** Everything typed into the pane goes through here: keystrokes, pastes and
    *  input the Agents assistant types on the user's behalf. */
   private sendInput: (data: string) => void = () => {};
+  /** Something was typed into the pane since the last Enter: whatever an
+   *  agent's input box shows is the user's draft, not a suggestion it drew. */
+  typedSinceSubmit = false;
   /** Input kept back while held (see holdInput), in arrival order. */
   private held: string[] | null = null;
   private syncPill: HTMLElement;
@@ -393,9 +396,9 @@ export class PaneTerm {
     this.usagePill = createPaneUsagePill();
 
     this.liveBadge = document.createElement("span");
-    this.liveBadge.className = "pane-beta";
-    this.liveBadge.textContent = "Beta";
-    this.liveBadge.title = "Live-synced with a thread. Live Codex sync is in beta. There may be rough edges.";
+    this.liveBadge.className = "pane-live";
+    this.liveBadge.textContent = "Live";
+    this.liveBadge.title = "Live with a thread: what's said here or there shows up in both as it happens.";
     this.liveBadge.hidden = true;
     bar.append(attnDot, this.agentIcon, this.titleEl, this.liveBadge, this.usagePill.el, this.queueBadge, actions);
 
@@ -647,6 +650,11 @@ export class PaneTerm {
       void writePty(id, d);
       clearPaneAttention(id, d);
       this.trackInput(d, handlers);
+      // Enter, Ctrl+C and Ctrl+U leave an agent's input box empty.
+      if (/[\r\x03\x15]/.test(d)) this.typedSinceSubmit = /[^\r\x03\x15]$/.test(d);
+      // Anything else may put text there (keys, a paste, history), except
+      // focus and mouse reports.
+      else if (d && !/^\x1b\[(?:[IO]|<?[\d;]+[Mm])$/.test(d)) this.typedSinceSubmit = true;
     };
     this.term.onData(this.sendInput);
     onAttentionChange((paneId, waiting) => {
@@ -1305,9 +1313,16 @@ export class PaneTerm {
    *  and the cursor is parked at the start of a fresh line. */
   private promptContext(): PromptContext {
     const buf = this.term.buffer.active;
-    const line = buf.getLine(buf.baseY + buf.cursorY);
+    const y = buf.baseY + buf.cursorY;
+    const line = buf.getLine(y);
+    let before = line ? line.translateToString(true, 0, buf.cursorX) : "";
+    // A prompt longer than the pane (a deep folder) wraps: read it whole.
+    for (let r = y, n = 0; n < 8 && buf.getLine(r)?.isWrapped; n++) {
+      r--;
+      before = (buf.getLine(r)?.translateToString(false) ?? "") + before;
+    }
     return {
-      before: line ? line.translateToString(true, 0, buf.cursorX) : "",
+      before,
       alternate: buf.type === "alternate",
     };
   }
@@ -1514,6 +1529,11 @@ export class PaneTerm {
    *  point the icon falls back to the shell underneath. Unlike the usage pill
    *  this covers every agent we have a logo for, not just the two with a usage
    *  endpoint. */
+  /** The agent CLI running in the pane right now, if one is recognised. */
+  get agent(): AgentBrand | null {
+    return this.agentBrand;
+  }
+
   setAgentBrand(brand: AgentBrand | null): void {
     if (brand === this.agentBrand) return;
     this.agentBrand = brand;
@@ -1522,16 +1542,21 @@ export class PaneTerm {
     this.renderPaneIcon();
   }
 
-  /** Live Codex sync (beta): this pane's Codex and a thread share one
-   *  app-server, so each shows the other's turns as they happen. */
+  /** Live sync with a thread: each shows the other's turns as they happen
+   *  (Codex through a shared app-server, Claude Code through its transcript). */
   setLiveSync(on: boolean): void {
+    if (on === this.liveSync) return;
     this.liveSync = on;
     this.renderLiveBadge();
   }
 
-  /** Only while Codex itself is up: quitting it leaves a plain terminal. */
+  get liveSynced(): boolean {
+    return this.liveSync;
+  }
+
+  /** Only while the agent itself is up: quitting it leaves a plain terminal. */
   private renderLiveBadge(): void {
-    this.liveBadge.hidden = !(this.liveSync && this.agentBrand === "codex");
+    this.liveBadge.hidden = !(this.liveSync && (this.agentBrand === "codex" || this.agentBrand === "claude"));
   }
 
   /** Draws the mark for whatever the pane is running. The agent wins while one

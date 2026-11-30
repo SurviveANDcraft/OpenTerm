@@ -1,4 +1,4 @@
-/** Live Codex sync (beta). One shared `codex app-server` on a loopback
+/** Live Codex sync. One shared `codex app-server` on a loopback
  *  websocket (src-tauri/src/codex_live.rs) that a terminal pane
  *  (`codex resume <id> --remote <url>`) and Threads both attach to, so each
  *  sees the other's turns as they happen instead of restarting the pane's
@@ -11,8 +11,6 @@ import { listen } from "@tauri-apps/api/event";
 
 /** The pane environment variable holding the server's token. */
 export const CODEX_TOKEN_ENV = "OPENTERM_CODEX_TOKEN";
-
-export const LIVE_BETA_HINT = "Live Codex sync is in beta. There may be rough edges.";
 
 let url: string | null = null;
 let asking: Promise<string | null> | null = null;

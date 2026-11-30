@@ -201,6 +201,7 @@ export function createThreadsMode(host: ThreadsModeHost) {
     sidebar.setActive(id);
     // Shared with a terminal pane: pick up what was said there first.
     const rt = engine.get(id);
+    if (rt) engine.hooks.onSelect?.(rt);
     if (rt?.meta.linked) await engine.refreshFromTranscript(rt).catch(() => false);
     await view.show(id, item);
     if (!item) view.focusComposer();

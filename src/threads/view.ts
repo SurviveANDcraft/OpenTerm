@@ -25,7 +25,6 @@ import {
 import type { PromptImage } from "./adapter";
 import type { Change } from "./runtime";
 import { morphInner } from "./morph";
-import { LIVE_BETA_HINT } from "./live";
 import { esc, editDiffHtml, fileKind, fmtDuration, fmtTokens, segments, turnHtml, type RenderState } from "./render";
 import { renderMarkdown } from "./markdown";
 import { baseName, relPath, setToolBase, lookOf } from "./tools";
@@ -135,7 +134,7 @@ export function createThreadView(h: ThreadViewHandlers) {
       <div class="tv-head-main">
         <h1 class="tv-title" title="Double-click to rename"></h1>
         <span class="tv-live-dot" hidden></span>
-        <span class="tv-beta" hidden title="Live-synced with a terminal pane: turns from either side show up in both as they happen. ${LIVE_BETA_HINT}">Live · Beta</span>
+        <span class="tv-live" hidden><i></i>Live</span>
       </div>
       <div class="tv-head-actions">
         <button class="tv-ibtn" data-head="terminal" type="button" title="Continue this conversation in a terminal pane">${ic("terminalWindow", 16)}</button>
@@ -155,6 +154,7 @@ export function createThreadView(h: ThreadViewHandlers) {
           <div class="tv-plan" hidden></div>
           <div class="tv-sheet" hidden></div>
           <div class="tv-queue" hidden></div>
+          <div class="tv-pane-ask" hidden role="status"></div>
           <div class="tv-composer">
             <div class="tv-slash" hidden></div>
             <div class="tv-attachments" hidden></div>
@@ -187,7 +187,8 @@ export function createThreadView(h: ThreadViewHandlers) {
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
   const titleEl = $<HTMLElement>(".tv-title");
   const liveDot = $<HTMLElement>(".tv-live-dot");
-  const betaTag = $<HTMLElement>(".tv-beta");
+  const liveTag = $<HTMLElement>(".tv-live");
+  const paneAskEl = $<HTMLElement>(".tv-pane-ask");
   const folderChip = $<HTMLElement>(".tv-where-folder");
   const branchChip = $<HTMLElement>(".tv-where-branch");
   const scroll = $<HTMLElement>(".tv-scroll");
@@ -379,11 +380,16 @@ export function createThreadView(h: ThreadViewHandlers) {
     titleEl.classList.toggle("is-naming", engine.naming.has(m.id));
     folderChip.querySelector("span")!.textContent = folderLabel(m.cwd);
     folderChip.title = rt.order.length ? `${m.cwd} (click to copy)` : `${m.cwd} (click to change)`;
-    const st = rt.approvals.length ? "waiting" : rt.busy || rt.run === "starting" ? "running" : "";
+    const paneAsk = engine.paneAsk(rt);
+    const st = rt.approvals.length || paneAsk ? "waiting" : rt.busy || rt.run === "starting" ? "running" : "";
     liveDot.hidden = !st;
     liveDot.className = `tv-live-dot ${st}`;
     liveDot.title = st === "waiting" ? "Needs you" : "Working";
-    betaTag.hidden = !engine.isLive(rt);
+    const live = engine.isLive(rt);
+    liveTag.hidden = !live;
+    liveTag.title = live
+      ? `Live with a terminal pane: what's said in either shows up in both as it happens.${m.harness === "claude" ? " Your messages are typed into the pane's Claude Code." : ""}`
+      : "";
     el.querySelector<HTMLElement>('[data-head="terminal"]')!.hidden = !(m.resumable && m.sessionId);
   }
 
@@ -408,6 +414,26 @@ export function createThreadView(h: ThreadViewHandlers) {
       effortBtn.title = `Thinking intensity: ${cur ? EFFORT_LABEL[cur] ?? cur : "the model's default"}. Higher thinks harder and longer.`;
       effortBtn.dataset.level = lvl ?? "";
     }
+    // Live with a pane's Claude Code: it runs on the pane's own settings.
+    const inPane = m.harness === "claude" && engine.isLive(rt);
+    const paneHint = "Set in the terminal: this thread is live with a Claude Code pane, which uses its own setting.";
+    for (const b of [modelBtn, effortBtn, modeBtn]) {
+      b.classList.toggle("is-pane", inPane);
+      if (inPane) {
+        b.setAttribute("aria-disabled", "true");
+        b.title = paneHint;
+      } else b.removeAttribute("aria-disabled");
+    }
+    if (!inPane) modelBtn.title = "";
+    const ask = engine.paneAsk(rt);
+    paneAskEl.hidden = !ask;
+    if (ask) {
+      const html = `<span class="tv-pane-ask-dot"></span><span class="tv-pane-ask-text"><b>${esc(ask.title)}</b>${ask.detail ? `<span>${esc(ask.detail)}</span>` : ""}</span><button class="tv-pane-ask-go" type="button">Go to terminal</button>`;
+      if (paneAskEl.dataset.html !== html) {
+        paneAskEl.dataset.html = html;
+        paneAskEl.innerHTML = html;
+      }
+    } else delete paneAskEl.dataset.html;
     const busy = rt.busy;
     const hasText = !!input.value.trim() || attachments.length > 0;
     const approval = rt.approvals[0];
@@ -1357,10 +1383,15 @@ export function createThreadView(h: ThreadViewHandlers) {
     });
   }
 
-  modelBtn.addEventListener("click", openModelPicker);
+  modelBtn.addEventListener("click", () => {
+    if (!modelBtn.classList.contains("is-pane")) openModelPicker();
+  });
+  paneAskEl.addEventListener("click", (e) => {
+    if (rt && (e.target as HTMLElement).closest(".tv-pane-ask-go")) engine.paneLink?.reveal(rt);
+  });
 
   effortBtn.addEventListener("click", () => {
-    if (!rt) return;
+    if (!rt || effortBtn.classList.contains("is-pane")) return;
     const cur = rt;
     const choice = modelChoice(cur.meta.harness, cur.meta.model);
     const efforts = choice?.efforts ?? [];
@@ -1394,7 +1425,7 @@ export function createThreadView(h: ThreadViewHandlers) {
   });
 
   modeBtn.addEventListener("click", () => {
-    if (!rt) return;
+    if (!rt || modeBtn.classList.contains("is-pane")) return;
     const cur = rt;
     openMenu(
       modeBtn,
