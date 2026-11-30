@@ -217,6 +217,12 @@ function apply(ev: HookEvent): void {
   if (ev.seq <= lastSeq) return;
   lastSeq = ev.seq;
   if (!enabled) return;
+  applyEvent(ev);
+  // After the state moved, so a listener reading paneHookState sees it.
+  if (!restoring) for (const fn of eventListeners) fn(ev);
+}
+
+function applyEvent(ev: HookEvent): void {
   const id = ev.paneId;
   let p = panes.get(id);
 
@@ -500,4 +506,42 @@ export async function syncAgentHooks(on: boolean): Promise<{ claude: string; cod
 /** True when this pane's status is coming from the agent's hooks. */
 export function paneHasExactStatus(id: string): boolean {
   return isHookDriven(id);
+}
+
+/** One live hook firing, as the shared-conversation sync needs it. */
+export interface AgentHookEvent {
+  paneId: string;
+  agent: string;
+  /** Lower-cased hook name: "sessionstart", "stop", "userpromptsubmit", … */
+  event: string;
+  sessionId: string;
+  /** SessionStart `source` ("startup", "resume", "clear", "compact"). */
+  source: string | null;
+}
+
+const eventListeners = new Set<(ev: AgentHookEvent) => void>();
+
+/** Every live hook event (not the replay after a reload), after it has been
+ *  applied. Returns the unsubscribe. */
+export function onAgentHookEvent(fn: (ev: AgentHookEvent) => void): () => void {
+  eventListeners.add(fn);
+  return () => eventListeners.delete(fn);
+}
+
+/** What the hooks say the agent in a pane is doing, or null when the pane
+ *  has no hook-reported agent (hooks off, a shell, an agent without hooks). */
+export interface PaneHookState {
+  agent: string;
+  /** The conversation the pane's agent is on (it follows /clear and /resume). */
+  sessionId: string;
+  working: boolean;
+  /** A permission or question is open. */
+  asking: boolean;
+  subagents: number;
+}
+
+export function paneHookState(id: string): PaneHookState | null {
+  const p = panes.get(id);
+  if (!p || !enabled) return null;
+  return { agent: p.agent, sessionId: p.root, working: p.working, asking: p.asks.size > 0, subagents: p.subagents.size };
 }

@@ -122,7 +122,8 @@ import { trash } from "./trash";
 import { createTrashToast } from "./trashToast";
 import { buildGithubReviewPrompt, checkGithubStatus, GitStatusResult } from "./git";
 import { fetchLivePaneHarnesses, forgetPaneUsage } from "./usage";
-import { syncAgentHooks } from "./agentHooks";
+import { onAgentHookEvent, paneHookState, syncAgentHooks } from "./agentHooks";
+import { claudeIdleAt, noteClaudePaneOutput, reloadClaudeInPlace, type ReloadResult } from "./claudePaneReload";
 import { createFileViewerPanel } from "./editor";
 import {
   PaneFile,
@@ -149,6 +150,7 @@ import { hasSecret, onSecretsChange } from "./secrets";
 import { createThreadsMode } from "./threads/mode";
 import { initAppTools } from "./threads/appTools";
 import { engine as threadEngine } from "./threads/engine";
+import type { Runtime } from "./threads/runtime";
 import { threadsSettings } from "./threads/toolGroups";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openExternalUrl } from "./terminals";
@@ -1021,19 +1023,42 @@ function paneThreadAction(paneId: string): "move" | "new" | null {
 }
 
 /** Terminal panes sharing a conversation with a thread, by session id. The
- *  two take turns: the thread re-reads the transcript when shown, and the
- *  pane's agent is restarted on the same conversation after the thread spoke
- *  (a running CLI never reloads its history by itself). */
+ *  two take turns: the thread re-reads the transcript when shown (and as soon
+ *  as the pane's turn ends), and the pane's agent reloads the conversation the
+ *  moment the thread's turn ends (a running CLI never re-reads its history by
+ *  itself).
+ *
+ *  A pane that is behind must not write to the conversation: anything it sent
+ *  would branch off the old state, and the thread's turns would be lost on the
+ *  next resume. So from the moment the thread starts a turn until the pane has
+ *  caught up, the pane's input is held, then delivered. */
 const sharedPanes = new Map<string, string>();
 /** Sessions the thread moved on since the pane's agent last loaded them. */
 const stalePanes = new Set<string>();
+/** Panes mid-sync, so a second trigger joins the first. */
+const syncingPanes = new Map<string, Promise<void>>();
 
+/** Brings an agent CLI running in a pane onto the conversation's latest state
+ *  without quitting it. Agents without an entry are quit and resumed. */
+const IN_PLACE_RELOAD: Partial<Record<string, (paneId: string, term: PaneTerm, sessionId: string) => Promise<ReloadResult>>> = {
+  claude: reloadClaudeInPlace,
+};
+
+/** Mid-turn: generating, or blocked on a permission or question. */
 function paneAgentBusy(paneId: string): boolean {
-  return !!panes.get(paneId)?.started && !isShellPrompt(paneId) && paneBusySince.has(paneId) && !isPaneWaiting(paneId);
+  if (!panes.get(paneId)?.started || isShellPrompt(paneId)) return false;
+  const hook = paneHookState(paneId);
+  if (hook) return hook.working || hook.asking;
+  return paneBusySince.has(paneId) && !isPaneWaiting(paneId);
 }
 
-/** Restarts the agent in a shared pane on the conversation, so it sees the
- *  turns the thread added. Waits while the pane's agent is busy. */
+function threadBusyOn(sessionId: string): boolean {
+  return threadEngine.list().some((rt) => rt.meta.sessionId === sessionId && rt.busy);
+}
+
+/** Catches the pane's agent up with the turns the thread added: reloaded in
+ *  place when it can be, otherwise quit and resumed. Waits while the thread
+ *  or the pane is mid-turn; the end of either turn calls it again. */
 async function syncSharedPane(sessionId: string): Promise<void> {
   const paneId = sharedPanes.get(sessionId);
   const session = paneId ? sessionOfPane(paneId) : undefined;
@@ -1043,26 +1068,123 @@ async function syncSharedPane(sessionId: string): Promise<void> {
     stalePanes.delete(sessionId);
     return;
   }
-  if (!stalePanes.has(sessionId) || paneAgentBusy(paneId)) return;
+  if (!stalePanes.has(sessionId)) return;
+  // One at a time; the thread may have moved on again by the time it's done.
+  const running = syncingPanes.get(paneId);
+  if (running) return running.then(() => syncSharedPane(sessionId));
+  const job = runPaneSync(paneId, leaf, sessionId).finally(() => syncingPanes.delete(paneId));
+  syncingPanes.set(paneId, job);
+  return job;
+}
+
+async function runPaneSync(paneId: string, leaf: LeafNode, sessionId: string): Promise<void> {
+  const term = panes.get(paneId)!;
+  term.holdInput();
+  if (threadBusyOn(sessionId)) {
+    // The thread's turn end brings us back.
+    if (term.heldCount) term.setSyncStatus("Thread is replying. Your typing will follow");
+    return;
+  }
+  if (paneAgentBusy(paneId)) {
+    // The pane's own turn, begun before the hold: its Stop brings us back.
+    void term.releaseInput(true);
+    return;
+  }
   const agent = detectAgentCommand(leaf.lastCommand ?? "");
-  if (!agent) return;
-  const command = buildSessionResumeCommand(leaf.lastCommand ?? agent, agent, sessionId);
-  if (!command) return;
   stalePanes.delete(sessionId);
+  if (!agent) {
+    void term.releaseInput(true);
+    return;
+  }
+  term.setSyncStatus("Syncing from thread…");
+  let ready = false;
+  const reload = IN_PLACE_RELOAD[agent];
+  if (reload && !isShellPrompt(paneId)) {
+    const r = await reload(paneId, term, sessionId);
+    if (r.ok) {
+      ready = true;
+      console.info(`[shared-pane] ${agent} reloaded in place in ${r.ms} ms (draft: ${r.draft})`);
+    } else if ("moved" in r) {
+      // The pane went its own way: the thread keeps the conversation.
+      sharedPanes.delete(sessionId);
+      term.setSyncStatus(null);
+      void term.releaseInput(true);
+      return;
+    } else if (r.retry && paneAgentBusy(paneId)) {
+      stalePanes.add(sessionId);
+      term.setSyncStatus(null);
+      void term.releaseInput(true);
+      return;
+    } else console.info(`[shared-pane] in-place reload skipped (${r.why}); restarting the agent`);
+  }
+  if (!ready && panes.has(paneId)) ready = await relaunchSharedPane(paneId, leaf, agent, sessionId);
+  if (!panes.has(paneId)) return;
+  if (ready) {
+    // The thread started another turn meanwhile: keep holding; its end syncs again.
+    if (stalePanes.has(sessionId)) {
+      term.setSyncStatus(term.heldCount ? "Thread is replying. Your typing will follow" : null);
+      return;
+    }
+    term.setSyncStatus(null);
+    await term.releaseInput(true);
+    return;
+  }
+  // Held typing never goes to a shell, or to an agent still behind.
+  const dropped = term.heldCount > 0;
+  void term.releaseInput(false);
+  term.setSyncStatus(dropped ? "Couldn't sync, so your typing wasn't sent" : null);
+  if (dropped) window.setTimeout(() => term.setSyncStatus(null), 3500);
+}
+
+/** The slow path: quit the agent and type its resume command, then wait for
+ *  it to be back at its prompt. False if it wouldn't quit or come back. */
+async function relaunchSharedPane(paneId: string, leaf: LeafNode, agent: string, sessionId: string): Promise<boolean> {
+  const command = buildSessionResumeCommand(leaf.lastCommand ?? agent, agent, sessionId);
+  if (!command) return false;
   if (!isShellPrompt(paneId) && !(await stopAgentInPane(paneId))) {
     stalePanes.add(sessionId);
-    return;
+    return false;
   }
   leaf.lastCommand = command;
   store.save(true);
   void writePty(paneId, command);
   await new Promise((r) => setTimeout(r, 80));
   void writePty(paneId, "\r");
+  const term = panes.get(paneId);
+  if (agent !== "claude" || !term) return true;
+  const end = Date.now() + 20000;
+  while (panes.has(paneId) && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 100));
+    if (claudeIdleAt(paneId, term, sessionId)) return true;
+  }
+  return false;
 }
 
 function syncSharedPaneOf(paneId: string): void {
   for (const [sid, id] of sharedPanes) if (id === paneId && stalePanes.has(sid)) void syncSharedPane(sid);
 }
+
+/** The conversation a pane shares with a thread, if any. */
+function sharedSessionOf(paneId: string): string | null {
+  for (const [sid, id] of sharedPanes) if (id === paneId) return sid;
+  return null;
+}
+
+// A shared pane that finished its own turn lets a waiting sync run, and the
+// thread picks up what the pane said right away (which also restarts the
+// thread's agent, so it can't answer from the old state either).
+onAgentHookEvent((ev) => {
+  if (ev.event !== "stop") return;
+  const sid = sharedSessionOf(ev.paneId);
+  if (!sid) return;
+  if (stalePanes.has(sid)) {
+    void syncSharedPane(sid);
+    return;
+  }
+  if (ev.sessionId !== sid) return;
+  const rt = threadEngine.list().find((r) => r.meta.sessionId === sid && r.meta.linked);
+  if (rt && !rt.busy) void threadEngine.refreshFromTranscript(rt).catch(() => false);
+});
 
 /** Right-click → Open in thread. The pane keeps running; the thread continues
  *  the same conversation with its whole history, and the two take turns. */
@@ -1104,6 +1226,14 @@ function paneHandlers() {
   return {
     threadAction: (id: string) => paneThreadAction(id),
     onOpenInThread: (id: string) => void openPaneInThread(id),
+    onHeldInput: (id: string) => {
+      // Typing into a pane that's behind its thread: catch it up first, then
+      // the typing goes through (see runPaneSync).
+      if (syncingPanes.has(id)) return;
+      const sid = sharedSessionOf(id);
+      if (sid && stalePanes.has(sid)) void syncSharedPane(sid);
+      else void panes.get(id)?.releaseInput(true);
+    },
     canRestartAgent: (id: string) => paneAgentCommand(id) !== null,
     onRestartAgent: (id: string) => void restartAgentInPane(id),
     onFocus: (id: string) => {
@@ -3956,6 +4086,7 @@ onPtyOutput((id, data) => {
     feedPaneOutput(id, data);
     notifyPaneOutput(id);
     trackPaneActivity(id);
+    noteClaudePaneOutput(id);
   } else {
     navSinks.get(id)?.(data);
   }
@@ -4174,22 +4305,46 @@ async function boot(): Promise<void> {
     if (threadsMode?.isThreads()) titlebar.refresh();
   });
   // Thread and terminal pane take turns on a shared conversation.
+  /** Pairings live in memory: after a restart, find the pane by the
+   *  conversation its agent is having. */
+  const findSharedPane = async (rt: Runtime): Promise<string | null> => {
+    const sid = rt.meta.sessionId;
+    if (!sid || !rt.meta.linked) return null;
+    if (!sharedPanes.has(sid)) {
+      for (const s of visibleSessions())
+        for (const id of collectLeaves(s.tree)) {
+          const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
+          if (!leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== rt.meta.harness || !panes.get(id)?.started) continue;
+          // Exact from the hooks when they're on; the process otherwise.
+          const hook = paneHookState(id);
+          const live = hook ? { sessionId: hook.sessionId } : await paneLiveSession(id, rt.meta.harness, leaf.cwd ?? s.cwd ?? null).catch(() => null);
+          if (live?.sessionId === sid) sharedPanes.set(sid, id);
+        }
+    }
+    return sharedPanes.get(sid) ?? null;
+  };
+  // From the first word the thread writes, the pane is behind: hold its input
+  // so nothing it sends can branch the conversation.
+  threadEngine.hooks.onTurnStart = (rt) => {
+    const hold = (paneId: string | null) => {
+      if (!paneId || !rt.meta.sessionId) return;
+      stalePanes.add(rt.meta.sessionId);
+      panes.get(paneId)?.holdInput();
+    };
+    const known = rt.meta.sessionId ? sharedPanes.get(rt.meta.sessionId) : undefined;
+    if (known) hold(known);
+    else void findSharedPane(rt).then(hold);
+  };
   threadEngine.hooks.onTurnEnd = (rt) => {
     const sid = rt.meta.sessionId;
-    if (!sid || !rt.meta.linked) return;
+    // A message queued behind this turn goes next: sync after that one.
+    const queued = rt.order.some((id) => {
+      const it = rt.items.get(id);
+      return it?.kind === "user" && !!it.queued;
+    });
+    if (!sid || !rt.meta.linked || queued) return;
     void (async () => {
-      // Pairings live in memory: after a restart, find the pane by the
-      // conversation its agent is having.
-      if (!sharedPanes.has(sid)) {
-        for (const s of visibleSessions())
-          for (const id of collectLeaves(s.tree)) {
-            const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
-            if (!leaf?.lastCommand || detectAgentCommand(leaf.lastCommand) !== rt.meta.harness || !panes.get(id)?.started) continue;
-            const live = await paneLiveSession(id, rt.meta.harness, leaf.cwd ?? s.cwd ?? null).catch(() => null);
-            if (live?.sessionId === sid) sharedPanes.set(sid, id);
-          }
-      }
-      if (!sharedPanes.has(sid)) return;
+      if (!(await findSharedPane(rt))) return;
       stalePanes.add(sid);
       await syncSharedPane(sid);
     })();

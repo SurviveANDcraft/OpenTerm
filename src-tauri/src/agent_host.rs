@@ -428,6 +428,54 @@ pub async fn thread_transcript_read(agent: String, session_id: String) -> Result
     .map_err(|e| e.to_string())?
 }
 
+/// Deletes a Claude Code transcript that holds nothing but local slash
+/// commands: the stub session a `/clear` leaves behind when a terminal pane is
+/// reloaded onto its conversation in place (`/clear`, then `/resume <id>`).
+/// Anything with a real prompt or a reply in it is kept. True when deleted.
+#[tauri::command]
+pub async fn claude_stub_transcript_delete(session_id: String) -> Result<bool, String> {
+    let ok = !session_id.is_empty() && session_id.len() <= 80 && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if !ok {
+        return Err("Invalid session id".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(home) = home() else { return Ok(false) };
+        let name = format!("{session_id}.jsonl");
+        let Some(path) = fs::read_dir(home.join(".claude").join("projects"))
+            .ok()
+            .and_then(|dirs| dirs.flatten().map(|d| d.path().join(&name)).find(|p| p.is_file()))
+        else {
+            return Ok(false);
+        };
+        // A stub is a few KB; a real conversation is never this small and empty.
+        if fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > 64 * 1024 {
+            return Ok(false);
+        }
+        let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return Ok(false) };
+            match v["type"].as_str() {
+                Some("assistant") => return Ok(false),
+                Some("user") => {
+                    if v["isMeta"].as_bool() == Some(true) {
+                        continue;
+                    }
+                    let c = &v["message"]["content"];
+                    let s = c.as_str().unwrap_or("");
+                    let local = s.trim_start().starts_with("<command-name>/") || s.trim_start().starts_with("<local-command");
+                    if !local {
+                        return Ok(false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(fs::remove_file(&path).is_ok())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn thread_journal_delete(app: AppHandle, id: String) -> Result<(), String> {
     agent_host_kill(id.clone());

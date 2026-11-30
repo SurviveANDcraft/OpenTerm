@@ -1903,6 +1903,7 @@ fn main() {
             agent_host::thread_journal_delete,
             agent_host::thread_journal_write,
             agent_host::thread_transcript_read,
+            agent_host::claude_stub_transcript_delete,
             agent_host::threads_index_load,
             agent_host::threads_index_save,
             agent_host::thread_git_branch,

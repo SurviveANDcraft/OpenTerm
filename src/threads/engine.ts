@@ -37,6 +37,8 @@ export interface NewThreadOptions {
 export interface EngineHooks {
   /** A thread you aren't looking at finished, failed or needs you. */
   onAttention?(rt: Runtime, why: "done" | "error" | "approval"): void;
+  /** A live turn is starting: the agent is about to write to the conversation. */
+  onTurnStart?(rt: Runtime): void;
   /** A live turn ended (not a replay). */
   onTurnEnd?(rt: Runtime): void;
   /** Why this thread can't take a message right now (its terminal pane is
@@ -462,6 +464,7 @@ class Engine {
     rt.meta.activity = "Thinking";
     rt.meta.lastOutcome = null;
     rt.emit({ t: "status" });
+    this.hooks.onTurnStart?.(rt);
   }
 
   private io(rt: Runtime): IO {

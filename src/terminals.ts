@@ -138,6 +138,8 @@ export interface PaneHandlers {
    *  a fresh thread in the pane's folder; null: no thread item. */
   threadAction(id: string): "move" | "new" | null;
   onOpenInThread(id: string): void;
+  /** Input arrived while it is held (see PaneTerm.holdInput). */
+  onHeldInput?(id: string): void;
   /** Alt+click on a link in the terminal output: show the URL in an embedded
    *  browser pane rather than handing it to the OS browser. */
   onOpenBrowser(id: string, url: string): void;
@@ -286,6 +288,9 @@ export class PaneTerm {
   /** Everything typed into the pane goes through here: keystrokes, pastes and
    *  input the Agents assistant types on the user's behalf. */
   private sendInput: (data: string) => void = () => {};
+  /** Input kept back while held (see holdInput), in arrival order. */
+  private held: string[] | null = null;
+  private syncPill: HTMLElement;
   /** Pane action buttons whose tooltip shows the action's live keybind — refreshed
    *  in applySettings() whenever the user rebinds a shortcut. */
   private actionButtons: { el: HTMLButtonElement; action: Action }[] = [];
@@ -531,7 +536,15 @@ export class PaneTerm {
     hint.className = "drop-hint";
     overlay.appendChild(hint);
 
-    this.el.append(bar, this.termHost, this.searchBar, this.queueBar, overlay);
+    // Shown while the pane's agent catches up with a thread on the same
+    // conversation (see setSyncStatus).
+    this.syncPill = document.createElement("div");
+    this.syncPill.className = "pane-sync-pill";
+    this.syncPill.setAttribute("role", "status");
+    this.syncPill.append(document.createElement("span"), document.createElement("span"));
+    (this.syncPill.firstChild as HTMLElement).className = "pane-sync-dot";
+
+    this.el.append(bar, this.termHost, this.searchBar, this.queueBar, overlay, this.syncPill);
 
     // ---- xterm ----
     this.term = new Terminal({
@@ -618,6 +631,11 @@ export class PaneTerm {
     });
 
     this.sendInput = (d) => {
+      if (this.held) {
+        this.held.push(d);
+        handlers.onHeldInput?.(id);
+        return;
+      }
       void writePty(id, d);
       clearPaneAttention(id, d);
       this.trackInput(d, handlers);
@@ -1218,6 +1236,57 @@ export class PaneTerm {
     }
     while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
     return lines.slice(-count).join("\n");
+  }
+
+  /** Every row of the visible screen, top to bottom, right-trimmed. Faint
+   *  text is left out: TUIs draw an empty input's placeholder that way. */
+  screenRows(): string[] {
+    const buf = this.term.buffer.active;
+    const rows: string[] = [];
+    const cell = buf.getNullCell();
+    for (let y = 0; y < this.term.rows; y++) {
+      const line = buf.getLine(buf.baseY + y);
+      let text = "";
+      for (let x = 0; line && x < line.length; x++) {
+        if (!line.getCell(x, cell) || !cell.getWidth()) continue;
+        text += cell.isDim() ? " ".repeat(cell.getWidth()) : cell.getChars() || " ";
+      }
+      rows.push(text.replace(/\s+$/, ""));
+    }
+    return rows;
+  }
+
+  /** Keeps whatever is typed into the pane (keystrokes, pastes, the Agents
+   *  assistant) from reaching the program until releaseInput. Programmatic
+   *  writes straight to the PTY still go through. */
+  holdInput(): void {
+    if (!this.held) this.held = [];
+  }
+
+  /** How many inputs are held right now. */
+  get heldCount(): number {
+    return this.held?.length ?? 0;
+  }
+
+  /** Ends a hold. With `deliver`, the held input is sent on in order, an
+   *  Enter split from the text before it so the program reads a submit, not
+   *  a pasted newline. Without, it is dropped. */
+  async releaseInput(deliver: boolean): Promise<void> {
+    const held = this.held;
+    this.held = null;
+    if (!deliver || !held?.length || this.disposed) return;
+    const parts = held.join("").split(/(\r)/).filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      if (this.disposed) return;
+      if (parts[i] === "\r" && i > 0 && parts[i - 1] !== "\r") await new Promise((r) => setTimeout(r, 60));
+      this.sendInput(parts[i]);
+    }
+  }
+
+  /** A small status pill over the top of the terminal; null hides it. */
+  setSyncStatus(text: string | null): void {
+    if (text) (this.syncPill.lastChild as HTMLElement).textContent = text;
+    this.syncPill.classList.toggle("visible", !!text);
   }
 
   /** Where the cursor currently sits, for the queue's "is this terminal idle at

@@ -1797,6 +1797,60 @@ body.resizing-y .pane {
   color: var(--text-faint);
 }
 
+/* ================= Shared-conversation sync pill ================= */
+/* Over the top-right of a terminal while its agent catches up with a thread
+   on the same conversation. Never takes focus or clicks. */
+
+.pane-sync-pill {
+  position: absolute;
+  top: calc(var(--pane-bar-h) + 8px);
+  right: 14px;
+  z-index: 11;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 10px 0 8px;
+  border-radius: 11px;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-2);
+  font: 11px var(--ui-font);
+  color: var(--text-dim);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.pane-sync-pill.visible {
+  opacity: 1;
+  transform: none;
+}
+
+.pane-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pane-sync-pulse 1s ease-in-out infinite;
+}
+
+@keyframes pane-sync-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-sync-pill {
+    transition: none;
+  }
+  .pane-sync-dot {
+    animation: none;
+  }
+}
+
 /* ================= Command queue ================= */
 
 .pane-queue-badge {
