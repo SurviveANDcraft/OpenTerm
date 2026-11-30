@@ -21,6 +21,7 @@ import { Runtime } from "./runtime";
 import { mcpConfigFor, toolsSignature } from "./appTools";
 import { defaultModel } from "./model";
 import { importTranscript, type ImportedJournal } from "./importTranscript";
+import { codexLive } from "./live";
 
 const ADAPTERS: Record<Harness, Adapter> = { claude, codex };
 /** An idle agent process is put to sleep after this long; the next prompt
@@ -125,9 +126,14 @@ class Engine {
       const rt = this.threads.get(id);
       if (rt) {
         await host.attach(id, (ev) => this.onHostEvent(rt, ev));
+        rt.a.ws = (await host.transport(id)) === "ws";
         await this.ensureLoaded(rt);
       } else void host.kill(id);
     }
+    // The live-sync beta marker follows panes attaching and detaching.
+    codexLive.onChange(() => {
+      for (const rt of this.threads.values()) if (rt.meta.harness === "codex" && rt.meta.linked) rt.emit({ t: "meta" });
+    });
     this.listChanged();
   }
 
@@ -259,6 +265,8 @@ class Engine {
   async refreshFromTranscript(rt: Runtime): Promise<boolean> {
     const m = rt.meta;
     if (!m.linked || !m.sessionId || rt.busy) return false;
+    // Live Codex sync: the pane's turns already streamed in.
+    if (this.isLive(rt)) return false;
     const raw = await host.readTranscript(m.harness, m.sessionId);
     if (!raw) return false;
     const imp = importTranscript(m.harness, raw);
@@ -479,6 +487,10 @@ class Engine {
         endTurn(t) {
           self.endTurn(rt, t);
         },
+        externalTurn(at) {
+          clearTimeout(self.sleepTimers.get(rt.meta.id));
+          self.beginTurn(rt, at);
+        },
         notice(tone, text) {
           self.notice(rt, tone, text);
         },
@@ -564,6 +576,9 @@ class Engine {
 
   private armSleep(rt: Runtime): void {
     clearTimeout(this.sleepTimers.get(rt.meta.id));
+    // A connection to the shared Codex server costs nothing idle, and while a
+    // pane shows the conversation it is what keeps the thread in step.
+    if (this.isLive(rt)) return;
     this.sleepTimers.set(
       rt.meta.id,
       window.setTimeout(() => {
@@ -647,7 +662,16 @@ class Engine {
       }
       const args = adapter.args(rt);
       rt.stderr = [];
-      await host.spawn(rt.meta.id, adapter.cli, args, rt.meta.cwd, adapter.journalSkip);
+      // Codex: the shared app-server when it can be had (live sync with
+      // terminal panes, beta), a process of the thread's own otherwise.
+      rt.a.ws = false;
+      if (adapter.cli === "codex" && (await codexLive.server())) {
+        rt.a.ws = await host.connect(rt.meta.id, adapter.journalSkip).then(
+          () => true,
+          (e) => (console.warn("threads: shared Codex server unavailable, using a process", e), false)
+        );
+      }
+      if (!rt.a.ws) await host.spawn(rt.meta.id, adapter.cli, args, rt.meta.cwd, adapter.journalSkip);
       rt.run = "ready";
       this.saveSoon();
       adapter.started(rt, this.io(rt));
@@ -893,6 +917,31 @@ class Engine {
 
   /** Stops the headless process so the same conversation can continue in a
    *  terminal pane (`claude --resume` / `codex resume`). */
+  /** Live Codex sync (beta): attached to the shared server while a terminal
+   *  pane shows the same conversation through it, so both see every turn. */
+  isLive(rt: Runtime): boolean {
+    return rt.meta.harness === "codex" && !!rt.a.ws && rt.run !== "sleeping" && !!codexLive.paneOf(rt.meta.sessionId);
+  }
+
+  /** A pane now shows this Codex conversation through the shared server:
+   *  attach the thread too, so the pane's turns stream in as they happen. A
+   *  thread that could only get a process of its own goes back to sleep (the
+   *  restart sync covers it). */
+  async goLive(sessionId: string): Promise<void> {
+    await this.init();
+    const rt = this.list().find((r) => r.meta.harness === "codex" && r.meta.sessionId === sessionId);
+    if (!rt?.meta.resumable) return;
+    await this.ensureLoaded(rt);
+    try {
+      await this.ensureProcess(rt);
+    } catch (e) {
+      console.warn("threads: couldn't attach to the shared Codex server", e);
+    }
+    if (rt.run !== "sleeping" && !rt.a.ws && !rt.busy) await this.sleep(rt);
+    else clearTimeout(this.sleepTimers.get(rt.meta.id));
+    rt.emit({ t: "meta" });
+  }
+
   async handoff(rt: Runtime): Promise<{ agent: string; sessionId: string; cwd: string } | null> {
     if (!rt.meta.sessionId || !rt.meta.resumable) return null;
     if (rt.busy) this.interrupt(rt);

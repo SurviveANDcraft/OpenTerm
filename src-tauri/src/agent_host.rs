@@ -34,10 +34,30 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// A thread's agent: its own process, or (live Codex sync, beta) a websocket
+/// client of the shared app-server in `codex_live`. Both are hosted the same
+/// way: each message is pumped like a stdout line, journal included.
+enum Conn {
+    Proc { child: Child, stdin: Option<ChildStdin> },
+    Ws { writer: crate::codex_live::WsWriter },
+}
+
 struct Hosted {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    conn: Conn,
     generation: u64,
+}
+
+impl Hosted {
+    /// Ends the process (and everything it started) or closes the connection.
+    fn end(self) {
+        match self.conn {
+            Conn::Proc { mut child, stdin } => {
+                drop(stdin);
+                kill_tree(&mut child);
+            }
+            Conn::Ws { writer } => crate::codex_live::close(&writer),
+        }
+    }
 }
 
 fn hosts() -> &'static Mutex<HashMap<String, Hosted>> {
@@ -103,9 +123,9 @@ fn journal_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
 
 /// How to start a CLI without a shell: the program and any leading arguments
 /// (an npm install without a native binary runs `node <entry>.js`).
-struct Cli {
-    program: PathBuf,
-    prefix: Vec<String>,
+pub(crate) struct Cli {
+    pub program: PathBuf,
+    pub prefix: Vec<String>,
 }
 
 fn path_dirs() -> Vec<PathBuf> {
@@ -129,7 +149,7 @@ fn node_near(shim_dir: &Path) -> Option<PathBuf> {
     find_on_path("node.exe").or_else(|| Some(shim_dir.join("node.exe")).filter(|p| p.is_file()))
 }
 
-fn locate(name: &str) -> Option<Cli> {
+pub(crate) fn locate(name: &str) -> Option<Cli> {
     if !cfg!(windows) {
         return find_on_path(name).map(|program| Cli { program, prefix: vec![] });
     }
@@ -226,7 +246,7 @@ pub fn agent_host_spawn(
     let stderr = child.stderr.take().ok_or("no stderr")?;
     let stdin = child.stdin.take();
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
-    hosts().lock().unwrap().insert(id.clone(), Hosted { child, stdin, generation });
+    hosts().lock().unwrap().insert(id.clone(), Hosted { conn: Conn::Proc { child, stdin }, generation });
 
     let journal = journal_path(&app, &id)?;
     {
@@ -259,34 +279,44 @@ pub fn agent_host_spawn(
 }
 
 fn pump_stdout(app: AppHandle, id: String, generation: u64, stdout: impl Read, journal: PathBuf, skip: Vec<String>) {
-    let mut file = OpenOptions::new().create(true).append(true).open(&journal).ok();
     let mut reader = BufReader::with_capacity(64 * 1024, stdout);
     let mut buf = Vec::new();
-    loop {
+    pump(app, id, generation, journal, skip, move || {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let line = String::from_utf8_lossy(&buf);
-                let line = line.trim_end();
-                if line.is_empty() {
-                    continue;
-                }
-                if let Some(f) = file.as_mut() {
-                    if should_journal(line, &skip) {
-                        let _ = writeln!(f, "{{\"t\":{},\"o\":{}}}", now_ms(), line.trim_start());
-                    }
-                }
-                let _ = app.emit("agent-host", HostEvent { id: &id, kind: "out", line: Some(line), code: None });
+            Ok(0) | Err(_) => None,
+            Ok(_) => Some(String::from_utf8_lossy(&buf).into_owned()),
+        }
+    });
+}
+
+/// Forwards every message `next` yields (until it returns None) to the webview
+/// and the journal, then reaps the agent and reports its end.
+fn pump(app: AppHandle, id: String, generation: u64, journal: PathBuf, skip: Vec<String>, mut next: impl FnMut() -> Option<String>) {
+    let mut file = OpenOptions::new().create(true).append(true).open(&journal).ok();
+    while let Some(raw) = next() {
+        let line = raw.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        // The journal is one record per line; JSON never needs a raw newline.
+        let line = if line.contains(['\n', '\r']) { line.replace(['\n', '\r'], " ") } else { line.to_string() };
+        if let Some(f) = file.as_mut() {
+            if should_journal(&line, &skip) {
+                let _ = writeln!(f, "{{\"t\":{},\"o\":{}}}", now_ms(), line.trim_start());
             }
         }
+        let _ = app.emit("agent-host", HostEvent { id: &id, kind: "out", line: Some(&line), code: None });
     }
     // Reap the process, unless a newer one has taken this thread's slot.
     let code = {
         let mut map = hosts().lock().unwrap();
         match map.get_mut(&id) {
             Some(h) if h.generation == generation => {
-                let code = h.child.wait().ok().and_then(|s| s.code());
+                let code = match &mut h.conn {
+                    Conn::Proc { child, .. } => child.wait().ok().and_then(|s| s.code()),
+                    Conn::Ws { .. } => None,
+                };
                 map.remove(&id);
                 Some(code)
             }
@@ -306,24 +336,66 @@ fn pump_stdout(app: AppHandle, id: String, generation: u64, stdout: impl Read, j
 pub fn agent_host_write(id: String, line: String) -> Result<(), String> {
     let mut map = hosts().lock().unwrap();
     let h = map.get_mut(&id).ok_or("The agent isn't running.")?;
-    let stdin = h.stdin.as_mut().ok_or("The agent isn't accepting input.")?;
-    let mut data = line.replace('\n', " ").into_bytes();
-    data.push(b'\n');
-    stdin.write_all(&data).and_then(|_| stdin.flush()).map_err(|e| format!("Couldn't reach the agent: {e}"))
-}
-
-/// Ends the thread's process and everything it started (shell commands,
-/// sub-agents). No-op when it isn't running.
-#[tauri::command]
-pub fn agent_host_kill(id: String) {
-    let hosted = hosts().lock().unwrap().remove(&id);
-    if let Some(mut h) = hosted {
-        drop(h.stdin.take());
-        kill_tree(&mut h.child);
+    match &mut h.conn {
+        Conn::Proc { stdin, .. } => {
+            let stdin = stdin.as_mut().ok_or("The agent isn't accepting input.")?;
+            let mut data = line.replace('\n', " ").into_bytes();
+            data.push(b'\n');
+            stdin.write_all(&data).and_then(|_| stdin.flush()).map_err(|e| format!("Couldn't reach the agent: {e}"))
+        }
+        Conn::Ws { writer } => {
+            let writer = writer.clone();
+            drop(map);
+            crate::codex_live::send_text(&writer, &line).map_err(|e| format!("Couldn't reach the Codex server: {e}"))
+        }
     }
 }
 
-fn kill_tree(child: &mut Child) {
+/// Attaches a Codex thread to the shared app-server (live sync, beta) instead
+/// of starting a process of its own. Fails when the server can't be had; the
+/// caller then spawns as usual.
+#[tauri::command]
+pub async fn agent_host_connect(app: AppHandle, id: String, journal_skip: Vec<String>) -> Result<(), String> {
+    valid_id(&id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let journal = journal_path(&app, &id)?;
+        let (mut reader, writer) = crate::codex_live::connect(&app)?;
+        agent_host_kill(id.clone());
+        let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
+        hosts().lock().unwrap().insert(id.clone(), Hosted { conn: Conn::Ws { writer: writer.clone() }, generation });
+        std::thread::spawn(move || {
+            pump(app, id, generation, journal, journal_skip, move || match crate::codex_live::read_message(&mut reader, &writer) {
+                Ok(Some(m)) => Some(String::from_utf8_lossy(&m).into_owned()),
+                _ => None,
+            })
+        });
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "ws" for a thread attached to the shared Codex server, "stdio" for one
+/// with its own process, None when nothing runs.
+#[tauri::command]
+pub fn agent_host_transport(id: String) -> Option<&'static str> {
+    hosts().lock().unwrap().get(&id).map(|h| match h.conn {
+        Conn::Proc { .. } => "stdio",
+        Conn::Ws { .. } => "ws",
+    })
+}
+
+/// Ends the thread's process and everything it started (shell commands,
+/// sub-agents), or closes its connection. No-op when it isn't running.
+#[tauri::command]
+pub fn agent_host_kill(id: String) {
+    let hosted = hosts().lock().unwrap().remove(&id);
+    if let Some(h) = hosted {
+        h.end();
+    }
+}
+
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     {
         let mut tk = Command::new("taskkill");
@@ -347,10 +419,10 @@ pub fn agent_host_running() -> Vec<String> {
 /// Called on app exit: no agent outlives the window.
 pub fn kill_all() {
     let all: Vec<Hosted> = hosts().lock().unwrap().drain().map(|(_, h)| h).collect();
-    for mut h in all {
-        drop(h.stdin.take());
-        kill_tree(&mut h.child);
+    for h in all {
+        h.end();
     }
+    crate::codex_live::shutdown();
 }
 
 // ------------------------------------------------------------ persistence

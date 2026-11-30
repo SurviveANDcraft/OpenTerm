@@ -22,6 +22,9 @@ export interface IO {
   live: boolean;
   write(msg: unknown): void;
   endTurn(t: TurnEnd): void;
+  /** A turn someone else started on the same conversation (a terminal pane
+   *  attached to the shared Codex server) is now running here too. */
+  externalTurn(at: number): void;
   notice(tone: "info" | "warn" | "error", text: string): void;
 }
 

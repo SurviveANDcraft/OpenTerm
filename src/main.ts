@@ -149,6 +149,7 @@ import { hasSecret, onSecretsChange } from "./secrets";
 import { createThreadsMode } from "./threads/mode";
 import { initAppTools } from "./threads/appTools";
 import { engine as threadEngine } from "./threads/engine";
+import { codexLive } from "./threads/live";
 import { threadsSettings } from "./threads/toolGroups";
 import { open as openFolderDialog } from "@tauri-apps/plugin-dialog";
 import { openExternalUrl } from "./terminals";
@@ -1064,6 +1065,62 @@ function syncSharedPaneOf(paneId: string): void {
   for (const [sid, id] of sharedPanes) if (id === paneId && stalePanes.has(sid)) void syncSharedPane(sid);
 }
 
+/** Codex conversations whose pane is being moved onto the shared server. */
+const codexGoingLive = new Set<string>();
+
+/** Live Codex sync (beta): puts a pane's Codex on the shared app-server the
+ *  thread attaches to, so each sees the other's turns as they happen and the
+ *  pane never needs the restart sync again. A pane started plain is restarted
+ *  once, at its first idle moment; one already there just stays. False when
+ *  it can't be (Codex too old, server down): the restart sync carries on. */
+async function goLiveCodex(paneId: string, sid: string): Promise<boolean> {
+  const session = sessionOfPane(paneId);
+  const leaf = session && (findLeaf(session.tree, paneId) as LeafNode | undefined);
+  if (!leaf || !panes.has(paneId)) return false;
+  if (codexGoingLive.has(sid)) return true;
+  if (codexLive.isLiveCommand(leaf.lastCommand) && leaf.lastCommand!.includes(sid) && !isShellPrompt(paneId)) {
+    if (codexLive.paneOf(sid) !== paneId) codexLive.bind(sid, paneId);
+    panes.get(paneId)?.setLiveSync(true);
+    void threadEngine.goLive(sid);
+    return true;
+  }
+  codexGoingLive.add(sid);
+  try {
+    const url = await codexLive.server();
+    if (!url) return false;
+    for (let i = 0; i < 1200 && panes.has(paneId) && paneAgentBusy(paneId); i++) await new Promise((r) => setTimeout(r, 500));
+    if (!panes.has(paneId) || paneAgentBusy(paneId)) return false;
+    const command = buildSessionResumeCommand(leaf.lastCommand ?? "codex", "codex", sid, codexLive.flags(url));
+    if (!command || (!isShellPrompt(paneId) && !(await stopAgentInPane(paneId)))) return false;
+    leaf.lastCommand = command;
+    store.save(true);
+    codexLive.bind(sid, paneId);
+    panes.get(paneId)?.setLiveSync(true);
+    void writePty(paneId, command);
+    await new Promise((r) => setTimeout(r, 80));
+    void writePty(paneId, "\r");
+    void threadEngine.goLive(sid);
+    return true;
+  } finally {
+    codexGoingLive.delete(sid);
+  }
+}
+
+/** Live Codex sync (beta): the `--remote …` flags for a pane resuming a
+ *  Codex conversation a thread shares, or null to resume it plain. */
+async function codexLiveFlags(paneId: string, sid: string): Promise<string | null> {
+  if (!threadsSettings().enabled) return null;
+  await threadEngine.init();
+  const shared = threadEngine.list().some((r) => r.meta.harness === "codex" && r.meta.sessionId === sid && r.meta.linked);
+  const url = shared ? await codexLive.server() : null;
+  if (!url) return null;
+  sharedPanes.set(sid, paneId);
+  codexLive.bind(sid, paneId);
+  panes.get(paneId)?.setLiveSync(true);
+  void threadEngine.goLive(sid);
+  return codexLive.flags(url);
+}
+
 /** Right-click → Open in thread. The pane keeps running; the thread continues
  *  the same conversation with its whole history, and the two take turns. */
 async function openPaneInThread(paneId: string): Promise<void> {
@@ -1098,6 +1155,7 @@ async function openPaneInThread(paneId: string): Promise<void> {
   const term = panes.get(paneId);
   const custom = term?.title && !/^(powershell|pwsh|cmd|bash|claude|codex)/i.test(term.title) ? term.title : null;
   await tm.adopt({ harness: agent, sessionId: link.sessionId, cwd: link.cwd || folder || "", title: custom });
+  if (agent === "codex") void goLiveCodex(paneId, link.sessionId);
 }
 
 function paneHandlers() {
@@ -1375,6 +1433,10 @@ function rememberAgentCommand(paneId: string, line: string): void {
   const leaf = findLeaf(session.tree, paneId);
   if (!leaf) return;
   leaf.lastCommand = line.trim();
+  if (!codexLive.isLiveCommand(leaf.lastCommand)) {
+    codexLive.unbind(paneId);
+    panes.get(paneId)?.setLiveSync(false);
+  }
   claimPaneAgent(paneId, leaf.lastCommand);
   store.save();
 }
@@ -1391,7 +1453,8 @@ async function resumeCommandFor(paneId: string, lastCommand: string, force = fal
     const harness = AGENT_HARNESS[agent];
     if (harness) {
       const link = await paneLastSession(paneId, harness).catch(() => null);
-      const exact = link && buildSessionResumeCommand(lastCommand, agent, link.sessionId);
+      const live = link && agent === "codex" ? await codexLiveFlags(paneId, link.sessionId) : null;
+      const exact = link && buildSessionResumeCommand(lastCommand, agent, link.sessionId, live);
       if (exact) return exact;
     }
   }
@@ -3961,6 +4024,7 @@ onPtyOutput((id, data) => {
   }
 });
 onPtyExit((id) => {
+  codexLive.unbind(id);
   // Only auto-close if the pane still exists (user typed `exit` / process died) —
   // an app-initiated close already removes it from `panes` before this fires.
   const session = sessionOfPane(id);
@@ -4190,6 +4254,8 @@ async function boot(): Promise<void> {
           }
       }
       if (!sharedPanes.has(sid)) return;
+      // Live Codex sync: the pane saw the turn as it happened.
+      if (rt.meta.harness === "codex" && (await goLiveCodex(sharedPanes.get(sid)!, sid))) return;
       stalePanes.add(sid);
       await syncSharedPane(sid);
     })();

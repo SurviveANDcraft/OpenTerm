@@ -629,6 +629,21 @@
   animation: th-wait-ring 1.6s ease-out infinite;
 }
 
+/* Live Codex sync with a pane (beta): a quiet tag beside the title. */
+.tv-beta {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--th-line-2);
+  border-radius: 5px;
+  color: var(--th-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.tv-beta[hidden],
 .tv-live-dot[hidden] {
   display: none;
 }

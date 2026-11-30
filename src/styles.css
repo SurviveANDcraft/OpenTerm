@@ -1820,6 +1820,28 @@ body.resizing-y .pane {
   display: flex;
 }
 
+/* Live Codex sync (beta) with a thread: a quiet tag, not a call to action. */
+.pane-beta {
+  flex: none;
+  height: 15px;
+  padding: 0 5px;
+  margin-right: 6px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  color: var(--text-dim);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 13px;
+  text-transform: uppercase;
+  cursor: default;
+}
+
+.pane-beta[hidden],
+.pane.folded .pane-beta {
+  display: none;
+}
+
 .pane-queue-badge:hover {
   background: var(--accent);
   color: var(--on-accent);

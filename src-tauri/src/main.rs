@@ -47,6 +47,7 @@ mod agent_host;
 mod app_mcp;
 mod agent_hooks;
 mod assistant;
+mod codex_live;
 mod browser;
 mod dictation;
 mod git;
@@ -150,6 +151,9 @@ fn spawn_pty(
     for (k, v) in agent_hooks::pty_env(&id) {
         cmd.env(k, v);
     }
+    // Lets a Codex in this pane attach to the shared app-server (live sync).
+    let (k, v) = codex_live::pty_env();
+    cmd.env(k, v);
     let dir = [cwd, fallback_cwd]
         .into_iter()
         .flatten()
@@ -206,6 +210,7 @@ fn spawn_pty(
         // so the pane keeps the spend history the exited agent produced.
         usage::unregister_pty(&reader_id);
         agent_hooks::forget_pane(&reader_id);
+        codex_live::codex_live_unbind(reader_id.clone());
         let _ = reader_app.emit("pty-exit", PtyExit { id: reader_id });
     });
 
@@ -1895,6 +1900,11 @@ fn main() {
             app_mcp::app_mcp_result,
             agent_host::agent_host_locate,
             agent_host::agent_host_spawn,
+            agent_host::agent_host_connect,
+            agent_host::agent_host_transport,
+            codex_live::codex_live_server,
+            codex_live::codex_live_bind,
+            codex_live::codex_live_unbind,
             agent_host::agent_host_write,
             agent_host::agent_host_kill,
             agent_host::agent_host_running,
