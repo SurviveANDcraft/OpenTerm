@@ -500,6 +500,92 @@ pub async fn thread_transcript_read(agent: String, session_id: String) -> Result
     .map_err(|e| e.to_string())?
 }
 
+fn transcript_paths() -> &'static Mutex<HashMap<String, PathBuf>> {
+    static P: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Where Claude Code keeps a conversation's transcript. Remembered: a live
+/// thread asks several times a second while a pane's turn runs.
+fn claude_transcript_path(session_id: &str) -> Option<PathBuf> {
+    if let Some(p) = transcript_paths().lock().unwrap().get(session_id) {
+        if p.is_file() {
+            return Some(p.clone());
+        }
+    }
+    let name = format!("{session_id}.jsonl");
+    let found = fs::read_dir(home()?.join(".claude").join("projects"))
+        .ok()?
+        .flatten()
+        .map(|d| d.path().join(&name))
+        .find(|p| p.is_file())?;
+    transcript_paths().lock().unwrap().insert(session_id.to_string(), found.clone());
+    Some(found)
+}
+
+#[derive(Serialize)]
+pub struct TranscriptChunk {
+    /// Whole lines from `from` on (empty when nothing new).
+    text: String,
+    /// Where the next read starts: just past the last whole line.
+    end: u64,
+    /// The file is shorter than `from`: it was replaced, start over.
+    reset: bool,
+    found: bool,
+}
+
+/// The new whole lines of a Claude Code transcript since byte `from`, for a
+/// thread following a terminal pane on the same conversation as it writes.
+/// Cheap when nothing changed: one metadata call.
+#[tauri::command]
+pub async fn thread_transcript_tail(session_id: String, from: u64) -> Result<TranscriptChunk, String> {
+    let ok = !session_id.is_empty() && session_id.len() <= 80 && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !ok {
+        return Err("Invalid session id".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let none = TranscriptChunk { text: String::new(), end: from, reset: false, found: false };
+        let Some(path) = claude_transcript_path(&session_id) else { return Ok(none) };
+        let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if len < from {
+            return Ok(TranscriptChunk { text: String::new(), end: 0, reset: true, found: true });
+        }
+        if len == from {
+            return Ok(TranscriptChunk { found: true, ..none });
+        }
+        let mut f = fs::File::open(&path).map_err(|e| e.to_string())?;
+        use std::io::{Seek, SeekFrom};
+        f.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+        let mut buf = Vec::with_capacity((len - from) as usize);
+        f.take(len - from).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+        // Only whole lines: the last one may still be being written.
+        let cut = buf.iter().rposition(|&b| b == b'\n').map(|i| i + 1).unwrap_or(0);
+        buf.truncate(cut);
+        Ok(TranscriptChunk { text: String::from_utf8_lossy(&buf).into_owned(), end: from + cut as u64, reset: false, found: true })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Appends journal lines exactly as given (each one a whole JSON record): a
+/// thread following a pane journals the pane's turns the way the agent host
+/// journals its own process's output.
+#[tauri::command]
+pub fn thread_journal_append_raw(app: AppHandle, id: String, lines: String) -> Result<(), String> {
+    let mut out = String::with_capacity(lines.len() + 1);
+    for line in lines.lines().filter(|l| !l.trim().is_empty()) {
+        serde_json::from_str::<serde::de::IgnoredAny>(line).map_err(|_| "Invalid record")?;
+        out.push_str(line);
+        out.push('\n');
+    }
+    if out.is_empty() {
+        return Ok(());
+    }
+    let path = journal_path(&app, &id)?;
+    let mut f = OpenOptions::new().create(true).append(true).open(path).map_err(|e| e.to_string())?;
+    f.write_all(out.as_bytes()).map_err(|e| e.to_string())
+}
+
 /// Deletes a Claude Code transcript that holds nothing but local slash
 /// commands: the stub session a `/clear` leaves behind when a terminal pane is
 /// reloaded onto its conversation in place (`/clear`, then `/resume <id>`).

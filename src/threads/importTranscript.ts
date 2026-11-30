@@ -66,74 +66,118 @@ function claudePromptText(content: any): { text: string; images: number } | null
   return { text: text.trim(), images };
 }
 
-function fromClaude(raw: string): ImportedJournal {
-  const out: string[] = [];
-  let at = 0;
-  let open = false;
-  let start = 0;
-  let tokensOut = 0;
-  let tokensIn = 0;
-  let firstPrompt: string | null = null;
-  let prompts = 0;
-  let lastStop: string | null = null;
-  const push = (rec: object) => out.push(JSON.stringify({ t: at, ...rec }));
-  const close = (interrupted = false, ms?: number) => {
-    if (!open) return;
-    open = false;
-    push({
-      o: {
-        type: "result",
-        subtype: interrupted ? "error_during_execution" : "success",
-        is_error: false,
-        duration_ms: ms ?? Math.max(0, at - start),
-        usage: { input_tokens: tokensIn, output_tokens: tokensOut },
-      },
-    });
-  };
+/** One journal record converted from a transcript line. */
+export interface JournalRecord {
+  t: number;
+  o?: any;
+  u?: any;
+}
 
-  for (const r of parseLines(raw)) {
-    if (r.isSidechain || r.isMeta || r.isCompactSummary) continue;
+/** Converts a Claude Code transcript into journal records one line at a
+ *  time, so a whole file and the lines a running pane appends to it later go
+ *  through the same code. */
+export class ClaudeTranscriptReader {
+  at = 0;
+  /** A turn has started and not ended yet. */
+  open = false;
+  start = 0;
+  tokensOut = 0;
+  tokensIn = 0;
+  firstPrompt: string | null = null;
+  prompts = 0;
+  /** stop_reason of the last assistant line. */
+  lastStop: string | null = null;
+  /** The last assistant line carried a tool call (results still to come). */
+  lastTool = false;
+
+  /** The records one transcript record turns into (often none). */
+  feed(r: any): JournalRecord[] {
+    const out: JournalRecord[] = [];
+    if (!r || r.isSidechain || r.isMeta || r.isCompactSummary) return out;
     const ts = Date.parse(r.timestamp);
-    if (ts) at = ts;
+    if (ts) this.at = ts;
+    const push = (rec: object) => out.push({ t: this.at, ...rec });
     if (r.type === "user") {
       const p = claudePromptText(r.message?.content);
       if (p === null) {
         push({ o: { type: "user", message: r.message, tool_use_result: r.toolUseResult, parent_tool_use_id: null } });
-        continue;
+        this.lastTool = false;
+        return out;
       }
       if (/^\[Request interrupted/.test(p.text)) {
-        close(true);
-        continue;
+        out.push(...this.close(true));
+        return out;
       }
-      if (!p.text && !p.images) continue;
-      close();
-      open = true;
-      start = at;
-      tokensOut = 0;
-      tokensIn = 0;
-      lastStop = null;
-      prompts++;
-      firstPrompt ??= titleText(p.text);
+      if (!p.text && !p.images) return out;
+      out.push(...this.close());
+      this.open = true;
+      this.start = this.at;
+      this.tokensOut = 0;
+      this.tokensIn = 0;
+      this.lastStop = null;
+      this.lastTool = false;
+      this.prompts++;
+      this.firstPrompt ??= titleText(p.text);
       push({ u: { type: "prompt", id: rid("u"), text: p.text, images: p.images } });
     } else if (r.type === "assistant" && r.message) {
-      lastStop = r.message.stop_reason ?? null;
+      this.lastStop = r.message.stop_reason ?? null;
+      this.lastTool = (r.message.content ?? []).some((b: any) => b?.type === "tool_use" || b?.type === "server_tool_use");
       const u = r.message.usage;
       if (u) {
-        tokensOut += u.output_tokens ?? 0;
-        tokensIn = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+        this.tokensOut += u.output_tokens ?? 0;
+        this.tokensIn = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
       }
       push({ o: { type: "assistant", message: r.message, parent_tool_use_id: null } });
     } else if (r.type === "system" && r.subtype === "compact_boundary") {
       push({ o: { type: "system", subtype: "compact_boundary" } });
     } else if (r.type === "system" && (r.subtype === "turn_duration" || r.subtype === "stop_hook_summary")) {
       // Claude Code marks the end of every turn.
-      close(false, typeof r.durationMs === "number" ? r.durationMs : undefined);
+      out.push(...this.close(false, typeof r.durationMs === "number" ? r.durationMs : undefined));
     }
+    return out;
   }
+
+  /** Ends the open turn (if any) with a result record. */
+  close(interrupted = false, ms?: number): JournalRecord[] {
+    if (!this.open) return [];
+    this.open = false;
+    return [
+      {
+        t: this.at,
+        o: {
+          type: "result",
+          subtype: interrupted ? "error_during_execution" : "success",
+          is_error: false,
+          duration_ms: ms ?? Math.max(0, this.at - this.start),
+          usage: { input_tokens: this.tokensIn, output_tokens: this.tokensOut },
+        },
+      },
+    ];
+  }
+
+  /** The open turn ended on a final answer: nothing more is coming for it. */
+  get answered(): boolean {
+    return this.open && this.lastStop === "end_turn" && !this.lastTool;
+  }
+}
+
+export function journalLine(rec: JournalRecord): string {
+  return JSON.stringify(rec);
+}
+
+function fromClaude(raw: string): ImportedJournal {
+  const rd = new ClaudeTranscriptReader();
+  const out: string[] = [];
+  for (const r of parseLines(raw)) for (const rec of rd.feed(r)) out.push(journalLine(rec));
   // An open last turn that didn't end on a final answer is still running.
-  const pending = open && lastStop !== "end_turn";
-  if (!pending) close();
-  return { journal: out.length ? out.join("\n") + "\n" : "", firstPrompt, prompts, lastAt: at || null, pending };
+  const pending = rd.open && rd.lastStop !== "end_turn";
+  if (!pending) for (const rec of rd.close()) out.push(journalLine(rec));
+  return { journal: out.length ? out.join("\n") + "\n" : "", firstPrompt: rd.firstPrompt, prompts: rd.prompts, lastAt: rd.at || null, pending };
+}
+
+/** Parses whole JSONL lines (skipping any that don't parse). */
+export function transcriptRecords(raw: string): any[] {
+  return parseLines(raw);
 }
 
 // ------------------------------------------------------------ Codex
