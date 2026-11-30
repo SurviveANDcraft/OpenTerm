@@ -36,6 +36,8 @@ export interface FilePaneHandlers {
   onToggleFold(id: string): void;
   /** Lift the pane back out into the full-screen viewer (with the morph). */
   onExpand(id: string): void;
+  /** The path in the title was clicked: show the file in the sidebar's Files view. */
+  onRevealFile(path: string): void;
 }
 
 export class PaneFile {
@@ -55,7 +57,7 @@ export class PaneFile {
     this.handlers = handlers;
 
     this.surface = createFileViewerPanel(
-      { onRequestClose: () => handlers.onClose(id) },
+      { onRequestClose: () => handlers.onClose(id), onRevealFile: (p) => handlers.onRevealFile(p) },
       { mode: "pane" }
     );
 
@@ -73,7 +75,6 @@ export class PaneFile {
 
     this.titleEl = bar.querySelector<HTMLElement>(".file-viewer-title")!;
     this.titleEl.classList.add("pane-title");
-    this.titleEl.textContent = name;
 
     const actions = document.createElement("div");
     actions.className = "pane-actions";

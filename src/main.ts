@@ -3195,7 +3195,20 @@ const agentsHost: Parameters<typeof createAgentsPanel>[0] = {
 };
 const agentsPanel = createAgentsPanel(agentsHost);
 
-const fileViewer = createFileViewerPanel({ onRequestClose: () => void requestCloseFile() });
+/** Clicked path in a file's title bar: bring the sidebar up on its Files view
+ *  with that file selected. */
+function revealFileInSidebar(path: string): void {
+  if (!store.state.settings.sidebarVisible) {
+    store.state.settings.sidebarVisible = true;
+    applySettingsLive();
+  }
+  sidebar.revealFile(path);
+}
+
+const fileViewer = createFileViewerPanel({
+  onRequestClose: () => void requestCloseFile(),
+  onRevealFile: revealFileInSidebar,
+});
 
 // ------------------------------------------------- docked file panes
 //
@@ -3225,6 +3238,7 @@ function createPaneFile(id: string, path: string, name: string): PaneFile {
     onToggleZoom: (pid) => zoomPaneById(pid),
     onToggleFold: (pid) => foldPaneById(pid),
     onExpand: (pid) => expandFilePane(pid),
+    onRevealFile: (path) => revealFileInSidebar(path),
   });
   filePanes.set(id, p);
   return p;

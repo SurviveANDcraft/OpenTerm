@@ -404,6 +404,18 @@ export function createFileEditor(handlers: FileEditorHandlers) {
 
 export interface FileViewerHandlers {
   onRequestClose(): void;
+  /** The path in the title was clicked: show this file in the sidebar's Files view. */
+  onRevealFile?(path: string): void;
+}
+
+/** Unicode LEFT-TO-RIGHT EMBEDDING / POP DIRECTIONAL FORMATTING. */
+const LTR_EMBED = String.fromCharCode(0x202a);
+const POP_DIR = String.fromCharCode(0x202c);
+
+/** Splits a path into its folder (with trailing separator) and its name. */
+function splitPath(path: string): { dir: string; base: string } {
+  const idx = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return idx < 0 ? { dir: "", base: path } : { dir: path.slice(0, idx + 1), base: path.slice(idx + 1) };
 }
 
 /** Main-area file panel shown in place of the terminal panes: header with the
@@ -427,8 +439,31 @@ export function createFileViewerPanel(
   dot.className = "file-viewer-dirty-dot";
   dot.title = "Unsaved changes";
 
+  // The title is the file's full path (folder dimmed, name bright) and a link:
+  // clicking it reveals the file in the sidebar's Files view.
   const title = document.createElement("span");
   title.className = "file-viewer-title";
+  const titleDir = document.createElement("span");
+  titleDir.className = "file-viewer-title-dir";
+  const titleName = document.createElement("span");
+  titleName.className = "file-viewer-title-name";
+  title.append(titleDir, titleName);
+  if (handlers.onRevealFile) {
+    title.classList.add("revealable");
+    // A press that turns into a drag (moving a docked pane) must not also
+    // count as a click on the path.
+    let downAt: { x: number; y: number } | null = null;
+    title.addEventListener("pointerdown", (e) => {
+      downAt = e.button === 0 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
+    });
+    title.addEventListener("click", (e) => {
+      const start = downAt;
+      downAt = null;
+      if (!start || !openPath || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+      e.stopPropagation();
+      handlers.onRevealFile?.(openPath);
+    });
+  }
 
   const saveBtn = document.createElement("button");
   saveBtn.className = "file-viewer-save";
@@ -600,8 +635,12 @@ export function createFileViewerPanel(
    *  surface dirty exactly as the old one was. */
   async function open(path: string, name: string, pending?: string): Promise<void> {
     openPath = path;
-    title.textContent = name;
-    title.title = path;
+    const { dir } = splitPath(path);
+    // Embedded LTR run: the folder part ellipsizes from the left (RTL box) so
+    // the end nearest the file stays visible, without the separators reordering.
+    titleDir.textContent = dir ? LTR_EMBED + dir + POP_DIR : "";
+    titleName.textContent = name;
+    title.title = handlers.onRevealFile ? `${path}\nClick to show in Files` : path;
 
     previewing = previewKindFor(name);
     markdown = !previewing && isMarkdown(name);

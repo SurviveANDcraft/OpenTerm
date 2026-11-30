@@ -284,7 +284,7 @@ export function createSidebar(handlers: SidebarHandlers) {
   let renaming: string | null = null;
   let mode: "sessions" | "files" = "sessions";
 
-  function setMode(next: "sessions" | "files"): void {
+  function setMode(next: "sessions" | "files", openExplorer = true): void {
     if (mode === next) return;
     mode = next;
     modeToggle.classList.toggle("files", mode === "files");
@@ -297,7 +297,7 @@ export function createSidebar(handlers: SidebarHandlers) {
     shown.classList.remove("mode-enter");
     void shown.offsetWidth;
     shown.classList.add("mode-enter");
-    if (mode === "files") {
+    if (mode === "files" && openExplorer) {
       const active = store.state.sessions.find((s) => s.id === store.state.activeSessionId);
       explorer.open(active?.cwd ?? null);
     }
@@ -613,11 +613,22 @@ export function createSidebar(handlers: SidebarHandlers) {
     setMode(mode === "sessions" ? "files" : "sessions");
   }
 
+  /** Switches to the Files view and shows `path` there, rooted at the active
+   *  session's folder when the file lives under it. */
+  function revealFile(path: string): void {
+    closeMenu();
+    closeAddMenu();
+    setMode("files", false);
+    const active = store.state.sessions.find((s) => s.id === store.state.activeSessionId);
+    void explorer.reveal(path, active?.cwd ?? null);
+  }
+
   return {
     el,
     update,
     startRename,
     toggleMode,
+    revealFile,
     inboxAnchor: inboxBtn,
     isAddMenuOpen: () => addMenuOpen,
   };

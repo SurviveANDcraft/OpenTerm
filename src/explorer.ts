@@ -853,5 +853,48 @@ export function createExplorer(handlers: ExplorerHandlers) {
     void loadRoot(initialPath);
   }
 
-  return { el, open };
+  /** Shows `path` in the tree: rooted at `root` (kept as-is when it's already
+   *  the root, so expanded folders survive), every folder between the two
+   *  expanded, and the file selected and scrolled into view. A file outside
+   *  `root` is shown from its own folder instead. */
+  async function reveal(path: string, root: string | null): Promise<void> {
+    const dir = dirName(path);
+    const inside = (r: string) => normalize(path).startsWith(normalize(r) + "\\");
+    const base = root && inside(root) ? root : dir;
+
+    filter = "";
+    searchInput.value = "";
+    matches = null;
+    filterToken++;
+    if (!rootPath || normalize(rootPath) !== normalize(base)) {
+      rootPath = null;
+      rootNodes = [];
+      requestedRoot = base;
+      await loadRoot(base);
+    }
+    const loadedRoot = rootPath;
+    if (!loadedRoot || !inside(loadedRoot)) return;
+
+    // Walk down from the root, expanding (and lazily listing) each folder.
+    const gen = rootGen;
+    const parts = normalize(path).slice(normalize(loadedRoot).length + 1).split("\\");
+    let level = rootNodes;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const node = level.find((n) => n.entry.is_dir && n.entry.name.toLowerCase() === parts[i]);
+      if (!node) break;
+      if (!node.expanded) await toggle(node);
+      if (gen !== rootGen) return;
+      level = node.children ?? [];
+    }
+
+    selectedPath = path;
+    render();
+    const target = normalize(path);
+    const row = [...list.querySelectorAll<HTMLElement>(".tree-row")].find(
+      (r) => normalize(r.title) === target
+    );
+    row?.scrollIntoView({ block: "center" });
+  }
+
+  return { el, open, reveal };
 }

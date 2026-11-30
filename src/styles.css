@@ -4416,11 +4416,52 @@ body.ext-dragging .drop-hint[class*="region-"] {
 
 .file-viewer-title {
   flex: 1;
+  display: flex;
+  min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12.5px;
   color: var(--text);
+}
+
+/* Full path: the folder shrinks first and ellipsizes from the left, so the
+   part nearest the file (and the name itself) stays readable. */
+.file-viewer-title-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+  color: var(--text-dim);
+  opacity: 0.8;
+}
+
+.file-viewer-title-name {
+  flex: 0 1 auto;
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-viewer-title.revealable {
+  cursor: pointer;
+}
+
+.file-viewer-title.revealable:hover .file-viewer-title-dir,
+.file-viewer-title.revealable:hover .file-viewer-title-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--text-dim);
+}
+
+.file-viewer-title.revealable:hover .file-viewer-title-dir {
+  color: var(--text);
+}
+
+/* A folded pane's title runs vertically: the name alone fits there. */
+.pane.fold-row .file-viewer-title-dir {
+  display: none;
 }
 
 .file-viewer-save {
