@@ -1140,7 +1140,8 @@ async function runPaneSync(paneId: string, leaf: LeafNode, sessionId: string): P
 /** The slow path: quit the agent and type its resume command, then wait for
  *  it to be back at its prompt. False if it wouldn't quit or come back. */
 async function relaunchSharedPane(paneId: string, leaf: LeafNode, agent: string, sessionId: string): Promise<boolean> {
-  const command = buildSessionResumeCommand(leaf.lastCommand ?? agent, agent, sessionId);
+  const live = agent === "codex" ? await codexLiveFlags(paneId, sessionId) : null;
+  const command = buildSessionResumeCommand(leaf.lastCommand ?? agent, agent, sessionId, live);
   if (!command) return false;
   if (!isShellPrompt(paneId) && !(await stopAgentInPane(paneId))) {
     stalePanes.add(sessionId);
@@ -1228,13 +1229,15 @@ async function goLiveCodex(paneId: string, sid: string): Promise<boolean> {
   }
 }
 
-/** Live Codex sync (beta): the `--remote …` flags for a pane resuming a
- *  Codex conversation a thread shares, or null to resume it plain. */
+/** Live Codex sync (beta): the `--remote …` flags for a pane resuming a Codex
+ *  conversation, or null to resume it plain. Any conversation a thread has
+ *  (or the shared server is up for) attaches to the server: a plain `codex
+ *  resume` would find it open there and lock itself out. */
 async function codexLiveFlags(paneId: string, sid: string): Promise<string | null> {
   if (!threadsSettings().enabled) return null;
   await threadEngine.init();
-  const shared = threadEngine.list().some((r) => r.meta.harness === "codex" && r.meta.sessionId === sid && r.meta.linked);
-  const url = shared ? await codexLive.server() : null;
+  const thread = threadEngine.list().some((r) => r.meta.harness === "codex" && r.meta.sessionId === sid);
+  const url = thread ? await codexLive.server() : codexLive.url;
   if (!url) return null;
   sharedPanes.set(sid, paneId);
   codexLive.bind(sid, paneId);
@@ -3752,7 +3755,7 @@ function goToPane(paneId: string): PaneTerm | null {
 /** Reopens a past Claude Code / Codex conversation from search: jumps to the
  *  pane already running it, or opens a new pane in the session rooted at its
  *  folder (the active one otherwise) and resumes it there by id. */
-function resumeChat(agent: string, chatId: string, cwd: string): void {
+async function resumeChat(agent: string, chatId: string, cwd: string): Promise<void> {
   for (const s of visibleSessions()) {
     for (const id of collectLeaves(s.tree)) {
       const leaf = findLeaf(s.tree, id) as LeafNode | undefined;
@@ -3763,8 +3766,7 @@ function resumeChat(agent: string, chatId: string, cwd: string): void {
     }
   }
   const base = agent === "codex" ? "codex" : "claude";
-  const command = buildSessionResumeCommand(base, base, chatId);
-  if (!command) return;
+  if (!buildSessionResumeCommand(base, base, chatId)) return;
   const key = folderKey(cwd);
   let session = (key && visibleSessions().find((s) => folderKey(s.cwd) === key)) || activeSession();
   if (!session) {
@@ -3777,6 +3779,9 @@ function resumeChat(agent: string, chatId: string, cwd: string): void {
   if (!anchorId) return;
   const newId = uid();
   createPaneTerm(newId);
+  // Codex: through the shared server the thread is on, or it's locked out.
+  const live = base === "codex" ? await codexLiveFlags(newId, chatId) : null;
+  const command = buildSessionResumeCommand(base, base, chatId, live)!;
   session.tree = splitLeaf(session.tree, anchorId, "row", newId);
   session.zoomed = null;
   const leaf = findLeaf(session.tree, newId) as LeafNode | undefined;
@@ -4347,7 +4352,7 @@ async function boot(): Promise<void> {
     },
     openFile: (path) => void openFile(path, path.split(/[\\/]/).pop() ?? path),
     openUrl: (url) => openExternalUrl(url),
-    resumeInTerminal: (agent, sessionId, cwd) => resumeChat(agent, sessionId, cwd),
+    resumeInTerminal: (agent, sessionId, cwd) => void resumeChat(agent, sessionId, cwd),
     confirm: (opts) => confirm.ask({ ...opts, cancelLabel: "Cancel" }),
     chime: () => {
       if (store.state.settings.soundNotifications) playAttentionChime();
