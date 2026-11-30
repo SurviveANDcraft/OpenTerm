@@ -185,12 +185,20 @@ fn handle_conn(mut stream: TcpStream, app: AppHandle, seq: std::sync::Arc<Mutex<
     if parts.len() != 4 || parts[0] != MAGIC || parts[1] != l.token {
         return;
     }
-    let (pane, agent) = (parts[2].to_string(), parts[3].to_string());
+    let (mut pane, agent) = (parts[2].to_string(), parts[3].to_string());
     let mut body = Vec::new();
     let _ = reader.take(MAX_PAYLOAD).read_to_end(&mut body);
     let _ = stream.write_all(b"k");
 
     let Ok(payload) = serde_json::from_slice::<Value>(&body) else { return };
+    // Hooks of the shared Codex server (live sync) fire outside any pane: they
+    // belong to the pane showing that conversation, if one does.
+    if pane == crate::codex_live::HOOK_PANE {
+        match str_field(&payload, "session_id").and_then(|s| crate::codex_live::pane_for_session(&s)) {
+            Some(p) => pane = p,
+            None => return,
+        }
+    }
     let Some(mut ev) = to_event(&pane, &agent, &payload) else { return };
 
     // Numbered under one lock and emitted inside it, so the frontend sees

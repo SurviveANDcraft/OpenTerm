@@ -238,6 +238,9 @@ export class PaneTerm {
    *  otherwise the shell underneath it. See renderPaneIcon. */
   private agentIcon: HTMLElement;
   private agentBrand: AgentBrand | null = null;
+  /** "Beta" tag while this pane's Codex is live-synced with a thread. */
+  private liveBadge: HTMLElement;
+  private liveSync = false;
   /** Set once the PTY is spawned, from the shell it was actually started with;
    *  null before that, which is what keeps a not-yet-spawned pane iconless
    *  instead of briefly guessing. */
@@ -389,7 +392,12 @@ export class PaneTerm {
 
     this.usagePill = createPaneUsagePill();
 
-    bar.append(attnDot, this.agentIcon, this.titleEl, this.usagePill.el, this.queueBadge, actions);
+    this.liveBadge = document.createElement("span");
+    this.liveBadge.className = "pane-beta";
+    this.liveBadge.textContent = "Beta";
+    this.liveBadge.title = "Live-synced with a thread. Live Codex sync is in beta. There may be rough edges.";
+    this.liveBadge.hidden = true;
+    bar.append(attnDot, this.agentIcon, this.titleEl, this.liveBadge, this.usagePill.el, this.queueBadge, actions);
 
     // ---- right-click menu: Rename / Queue command / Usage & Costs / Close ----
     const ctxMenu = document.createElement("div");
@@ -1509,8 +1517,21 @@ export class PaneTerm {
   setAgentBrand(brand: AgentBrand | null): void {
     if (brand === this.agentBrand) return;
     this.agentBrand = brand;
+    this.renderLiveBadge();
     this.setAgentLabel(brand ? markLabel(brand) : null);
     this.renderPaneIcon();
+  }
+
+  /** Live Codex sync (beta): this pane's Codex and a thread share one
+   *  app-server, so each shows the other's turns as they happen. */
+  setLiveSync(on: boolean): void {
+    this.liveSync = on;
+    this.renderLiveBadge();
+  }
+
+  /** Only while Codex itself is up: quitting it leaves a plain terminal. */
+  private renderLiveBadge(): void {
+    this.liveBadge.hidden = !(this.liveSync && this.agentBrand === "codex");
   }
 
   /** Draws the mark for whatever the pane is running. The agent wins while one

@@ -29,6 +29,15 @@ export const host = {
   spawn(id: string, cli: string, args: string[], cwd: string, journalSkip: string[]): Promise<number> {
     return invoke<number>("agent_host_spawn", { id, cli, args, cwd, journalSkip });
   },
+  /** Attaches a Codex thread to the shared app-server instead of a process
+   *  of its own (live sync, beta). Rejects when the server can't be had. */
+  connect(id: string, journalSkip: string[]): Promise<void> {
+    return invoke<void>("agent_host_connect", { id, journalSkip });
+  },
+  /** "ws" (shared Codex server), "stdio" (own process) or null (not running). */
+  transport(id: string): Promise<"ws" | "stdio" | null> {
+    return invoke<"ws" | "stdio" | null>("agent_host_transport", { id }).catch(() => null);
+  },
   write(id: string, msg: unknown): Promise<void> {
     return invoke("agent_host_write", { id, line: JSON.stringify(msg) });
   },

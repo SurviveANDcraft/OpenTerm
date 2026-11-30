@@ -25,6 +25,7 @@ import {
 import type { PromptImage } from "./adapter";
 import type { Change } from "./runtime";
 import { morphInner } from "./morph";
+import { LIVE_BETA_HINT } from "./live";
 import { esc, editDiffHtml, fileKind, fmtDuration, fmtTokens, segments, turnHtml, type RenderState } from "./render";
 import { renderMarkdown } from "./markdown";
 import { baseName, relPath, setToolBase, lookOf } from "./tools";
@@ -134,6 +135,7 @@ export function createThreadView(h: ThreadViewHandlers) {
       <div class="tv-head-main">
         <h1 class="tv-title" title="Double-click to rename"></h1>
         <span class="tv-live-dot" hidden></span>
+        <span class="tv-beta" hidden title="Live-synced with a terminal pane: turns from either side show up in both as they happen. ${LIVE_BETA_HINT}">Live · Beta</span>
       </div>
       <div class="tv-head-actions">
         <button class="tv-ibtn" data-head="terminal" type="button" title="Continue this conversation in a terminal pane">${ic("terminalWindow", 16)}</button>
@@ -185,6 +187,7 @@ export function createThreadView(h: ThreadViewHandlers) {
   const $ = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel)!;
   const titleEl = $<HTMLElement>(".tv-title");
   const liveDot = $<HTMLElement>(".tv-live-dot");
+  const betaTag = $<HTMLElement>(".tv-beta");
   const folderChip = $<HTMLElement>(".tv-where-folder");
   const branchChip = $<HTMLElement>(".tv-where-branch");
   const scroll = $<HTMLElement>(".tv-scroll");
@@ -380,6 +383,7 @@ export function createThreadView(h: ThreadViewHandlers) {
     liveDot.hidden = !st;
     liveDot.className = `tv-live-dot ${st}`;
     liveDot.title = st === "waiting" ? "Needs you" : "Working";
+    betaTag.hidden = !engine.isLive(rt);
     el.querySelector<HTMLElement>('[data-head="terminal"]')!.hidden = !(m.resumable && m.sessionId);
   }
 
