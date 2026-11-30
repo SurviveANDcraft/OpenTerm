@@ -82,7 +82,7 @@ pub(crate) fn parse_iso_ms(s: &str) -> Option<i64> {
 }
 
 /// `YYYY-MM-DD` bucket key for the day breakdown, in UTC.
-fn day_key(ms: i64) -> String {
+pub(crate) fn day_key(ms: i64) -> String {
     let days = ms.div_euclid(86_400_000);
     // Inverse of days_from_civil.
     let z = days + 719_468;
@@ -2721,10 +2721,22 @@ pub async fn codex_usage_limit() -> Result<UsageLimit, String> {
         Err(e) => return Ok(cached.unwrap_or_else(|| codex_usage_error(e, now))),
     };
 
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
-        Ok(c) => c,
-        Err(e) => return Err(e.to_string()),
-    };
+    match fetch_codex_usage(&token, account_id.as_deref()).await {
+        Ok(out) => {
+            *codex_usage_cache().lock().unwrap() = Some(out.clone());
+            Ok(out)
+        }
+        Err(e) => Ok(cached.unwrap_or_else(|| codex_usage_error(e, now))),
+    }
+}
+
+/// The 5-hour / weekly limits of the ChatGPT account `token` belongs to.
+pub(crate) async fn fetch_codex_usage(token: &str, account_id: Option<&str>) -> Result<UsageLimit, String> {
+    let now = now_ms();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
 
     let mut req = client
         .get("https://chatgpt.com/backend-api/wham/usage")
@@ -2736,38 +2748,31 @@ pub async fn codex_usage_limit() -> Result<UsageLimit, String> {
         req = req.header("ChatGPT-Account-Id", id);
     }
 
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            return Ok(cached.unwrap_or_else(|| codex_usage_error(format!("request failed: {e}"), now)))
-        }
-    };
+    let resp = req.send().await.map_err(|e| format!("request failed: {e}"))?;
 
     let status = resp.status();
     let v: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        let msg = if status.as_u16() == 401 {
+        return Err(if status.as_u16() == 401 {
             "Codex session rejected — open Codex to refresh it".to_string()
         } else {
             format!("Codex usage API returned {}", status.as_u16())
-        };
-        return Ok(cached.unwrap_or_else(|| codex_usage_error(msg, now)));
+        });
     }
 
-    let Some(rl) = v.get("rate_limit").filter(|r| !r.is_null()) else {
-        return Ok(cached.unwrap_or_else(|| codex_usage_error("no rate-limit data for this account".into(), now)));
-    };
+    let rl = v
+        .get("rate_limit")
+        .filter(|r| !r.is_null())
+        .ok_or_else(|| "no rate-limit data for this account".to_string())?;
 
-    let out = UsageLimit {
+    Ok(UsageLimit {
         harness: "codex".into(),
         primary: rl.get("primary_window").and_then(codex_account_window),
         secondary: rl.get("secondary_window").and_then(codex_account_window),
         available: true,
         error: None,
         fetched_at: now,
-    };
-    *codex_usage_cache().lock().unwrap() = Some(out.clone());
-    Ok(out)
+    })
 }
 
 // ---- Claude Code ----
@@ -2848,58 +2853,60 @@ pub async fn claude_usage_limit() -> Result<UsageLimit, String> {
         }
     };
 
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
-        Ok(c) => c,
-        Err(e) => return Err(e.to_string()),
-    };
-
-    let sent = client
-        .get("https://api.anthropic.com/api/oauth/usage")
-        .bearer_auth(&token)
-        .header("anthropic-beta", "oauth-2025-04-20")
-        .header("User-Agent", "claude-code/2.1.220")
-        .send()
-        .await;
-
-    let resp = match sent {
-        Ok(r) => r,
+    match fetch_claude_usage(&token).await {
+        Ok(out) => {
+            *claude_usage_cache().lock().unwrap() = Some(out.clone());
+            Ok(out)
+        }
         Err(e) => {
             if let Some(cached) = claude_usage_cache().lock().unwrap().clone() {
                 return Ok(cached);
             }
-            return Ok(UsageLimit {
+            Ok(UsageLimit {
                 harness: "claude-code".into(),
-                error: Some(format!("request failed: {e}")),
+                error: Some(e),
                 fetched_at: now,
                 ..Default::default()
-            });
+            })
         }
-    };
+    }
+}
+
+/// The 5-hour / weekly limits of the Claude account `token` belongs to.
+pub(crate) async fn fetch_claude_usage(token: &str) -> Result<UsageLimit, String> {
+    let now = now_ms();
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let resp = client
+        .get("https://api.anthropic.com/api/oauth/usage")
+        .bearer_auth(token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .header("User-Agent", "claude-code/2.1.220")
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
 
     let status = resp.status();
     let v: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
-        if let Some(cached) = claude_usage_cache().lock().unwrap().clone() {
-            return Ok(cached);
-        }
-        return Ok(UsageLimit {
-            harness: "claude-code".into(),
-            error: Some(format!("Anthropic usage API returned {}", status.as_u16())),
-            fetched_at: now,
-            ..Default::default()
+        return Err(match status.as_u16() {
+            401 => "Claude session rejected — sign in to this account again".to_string(),
+            429 => "Anthropic is rate-limiting usage checks; trying again shortly".to_string(),
+            s => format!("Anthropic usage API returned {s}"),
         });
     }
 
-    let out = UsageLimit {
+    Ok(UsageLimit {
         harness: "claude-code".into(),
         primary: v.get("five_hour").and_then(claude_usage_window),
         secondary: v.get("seven_day").and_then(claude_usage_window),
         available: true,
         error: None,
         fetched_at: now,
-    };
-    *claude_usage_cache().lock().unwrap() = Some(out.clone());
-    Ok(out)
+    })
 }
 
 #[cfg(test)]

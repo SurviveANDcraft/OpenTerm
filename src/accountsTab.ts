@@ -5,7 +5,63 @@
 import { invoke } from "@tauri-apps/api/core";
 import { markSvg } from "./paneIcons";
 import type { ConfirmOptions } from "./confirm";
+import type { UsageLimit, UsageWindow } from "./usage";
 import "./accounts.css";
+
+/** Providers whose subscriptions report a usage limit. */
+const HAS_USAGE: ReadonlySet<ProviderId> = new Set<ProviderId>(["claude", "codex"]);
+/** How often the limits are re-read while the page is open. The backend caches
+ *  per account, so this mostly just picks up what it already knows. */
+const USAGE_POLL_MS = 60_000;
+
+function fmtDuration(ms: number): string {
+  const mins = Math.max(1, Math.round(ms / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  if (h < 24) return `${h}h ${mins % 60}m`;
+  return `${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+function windowName(w: UsageWindow, fallback: string): string {
+  const m = w.window_minutes;
+  if (m == null) return fallback;
+  if (m === 10_080) return "Week";
+  if (m % 1440 === 0) return `${m / 1440}-day`;
+  if (m % 60 === 0) return `${m / 60}h`;
+  return `${m}m`;
+}
+
+/** Red at 0% left, green at 100%: same scale as the pane pill. */
+function leftColor(left: number): string {
+  return `hsl(${Math.round(Math.max(0, Math.min(100, left)) * 1.4)}, 70%, 55%)`;
+}
+
+function meter(w: UsageWindow, fallback: string): HTMLElement {
+  const left = Math.max(0, Math.min(100, Math.round(100 - w.used_percent)));
+  const name = windowName(w, fallback);
+  const m = document.createElement("div");
+  m.className = "acct-meter";
+  m.style.setProperty("--acct-left", `${left}%`);
+  m.style.setProperty("--acct-color", leftColor(left));
+  const label = document.createElement("span");
+  label.className = "acct-meter-label";
+  label.textContent = name;
+  const bar = document.createElement("span");
+  bar.className = "acct-meter-bar";
+  const value = document.createElement("span");
+  value.className = "acct-meter-value";
+  value.textContent = `${left}% left`;
+  m.append(label, bar, value);
+  const resetIn = w.resets_at ? w.resets_at - Date.now() : null;
+  if (resetIn != null) {
+    const reset = document.createElement("span");
+    reset.className = "acct-meter-reset";
+    reset.textContent = resetIn > 0 ? `resets in ${fmtDuration(resetIn)}` : "resets soon";
+    m.appendChild(reset);
+  }
+  m.title = `${name === "Week" ? "Weekly" : name} limit: ${Math.round(w.used_percent)}% used, ${left}% left`;
+  return m;
+}
 
 type ProviderId = "claude" | "codex" | "gemini";
 
@@ -56,6 +112,80 @@ export function createAccountsTab(opts: AccountsTabOptions) {
   let seen = "";
   let busy = false;
   const notices = new Map<ProviderId, { text: string; tone: "ok" | "bad" | "" }>();
+  /** Last usage read per `${provider}:${id}`. */
+  const usage = new Map<string, UsageLimit>();
+  const usageKey = (p: ProviderId, a: Account) => `${p}:${a.id}`;
+
+  function fillUsage(box: HTMLElement, u: UsageLimit | undefined): void {
+    box.replaceChildren();
+    box.classList.remove("note");
+    box.title = "";
+    if (!u) {
+      box.classList.add("note");
+      box.textContent = "Checking usage…";
+      return;
+    }
+    const windows = u.available
+      ? [
+          u.primary && meter(u.primary, "5h"),
+          u.secondary && meter(u.secondary, "Week"),
+        ].filter((x): x is HTMLElement => !!x)
+      : [];
+    if (!windows.length) {
+      box.classList.add("note");
+      box.textContent = u.error || "No usage reported for this account.";
+      return;
+    }
+    box.append(...windows);
+    if (u.error) {
+      // Numbers from an earlier read, kept while a newer one can't be had.
+      const stale = document.createElement("span");
+      stale.className = "acct-usage-stale";
+      stale.textContent = `as of ${fmtDuration(Date.now() - u.fetched_at)} ago`;
+      stale.title = u.error;
+      box.appendChild(stale);
+    }
+  }
+
+  function paintUsage(key: string): void {
+    const box = el.querySelector<HTMLElement>(`.acct-usage[data-key="${CSS.escape(key)}"]`);
+    if (box) fillUsage(box, usage.get(key));
+  }
+
+  let usageRunning = false;
+  let usageAgain = false;
+  /** Reads every account's limits one after another (gentle on the APIs). */
+  async function refreshUsage(): Promise<void> {
+    if (usageRunning) {
+      usageAgain = true;
+      return;
+    }
+    usageRunning = true;
+    usageAgain = false;
+    try {
+      for (const p of data) {
+        if (!HAS_USAGE.has(p.provider)) continue;
+        for (const a of p.accounts) {
+          const key = usageKey(p.provider, a);
+          try {
+            usage.set(key, await invoke<UsageLimit>("accounts_usage", { provider: p.provider, id: a.id }));
+          } catch (e) {
+            const last = usage.get(key);
+            usage.set(
+              key,
+              last?.available
+                ? { ...last, error: String(e) }
+                : { harness: p.provider, primary: null, secondary: null, available: false, error: String(e), fetched_at: Date.now() }
+            );
+          }
+          paintUsage(key);
+        }
+      }
+    } finally {
+      usageRunning = false;
+      if (usageAgain) void refreshUsage();
+    }
+  }
 
   function say(provider: ProviderId, text: string, tone: "ok" | "bad" | "" = ""): void {
     notices.set(provider, { text, tone });
@@ -133,6 +263,13 @@ export function createAccountsTab(opts: AccountsTabOptions) {
       sub.className = "acct-meta";
       sub.textContent = meta;
       main.appendChild(sub);
+    }
+    if (HAS_USAGE.has(p.provider)) {
+      const box = document.createElement("div");
+      box.className = "acct-usage";
+      box.dataset.key = usageKey(p.provider, a);
+      fillUsage(box, usage.get(box.dataset.key));
+      main.appendChild(box);
     }
 
     const side = document.createElement("div");
@@ -245,9 +382,14 @@ export function createAccountsTab(opts: AccountsTabOptions) {
         const before = data.find((d) => d.provider === p.provider);
         if (before && p.accounts.length > before.accounts.length) notices.delete(p.provider);
       }
+      const added = next.some((p) =>
+        p.accounts.some((a) => HAS_USAGE.has(p.provider) && !usage.has(usageKey(p.provider, a)))
+      );
       data = next;
       seen = key;
       draw();
+      // A new sign-in or a switch elsewhere: read the limits it brings.
+      if (added && visible()) maybeUsage(true);
     } catch {
       /* the next tick tries again */
     }
@@ -256,8 +398,23 @@ export function createAccountsTab(opts: AccountsTabOptions) {
   // Only while the page is on screen: a sign-in finishing in a terminal or the
   // browser should show up without the user having to ask.
   const visible = () => el.offsetParent !== null;
+  // Usage is re-read on opening the page and then once a minute while it's open.
+  let usageAt = 0;
+  let wasVisible = false;
+  function maybeUsage(force = false): void {
+    const now = Date.now();
+    if (!force && now - usageAt < USAGE_POLL_MS) return;
+    usageAt = now;
+    void refreshUsage();
+  }
   setInterval(() => {
-    if (visible() && document.hasFocus()) void refresh();
+    const shown = visible();
+    if (shown && !wasVisible) maybeUsage(true);
+    wasVisible = shown;
+    if (shown && document.hasFocus()) {
+      void refresh();
+      maybeUsage();
+    }
   }, 3000);
   window.addEventListener("focus", () => {
     if (visible()) void refresh();

@@ -143,3 +143,60 @@
   padding: 8px 0 4px;
   line-height: 1.45;
 }
+
+/* Usage left per account: one meter per limit window. */
+.acct-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 6px;
+}
+
+.acct-usage.note {
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.acct-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.acct-meter-label {
+  min-width: 2.6em;
+  color: var(--text-faint);
+}
+
+.acct-meter-bar {
+  position: relative;
+  width: 72px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.acct-meter-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--acct-left);
+  border-radius: inherit;
+  background: var(--acct-color);
+  transition: width var(--t-med);
+}
+
+.acct-meter-value {
+  color: var(--text);
+}
+
+.acct-meter-reset,
+.acct-usage-stale {
+  color: var(--text-faint);
+}

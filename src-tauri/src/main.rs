@@ -1924,6 +1924,7 @@ fn main() {
             accounts::accounts_switch,
             accounts::accounts_remove,
             accounts::accounts_begin_login,
+            accounts::accounts_usage,
             secrets::commands::secrets_status,
             secrets::commands::secret_set,
             secrets::commands::secret_clear,

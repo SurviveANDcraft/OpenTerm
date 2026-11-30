@@ -568,6 +568,9 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub async fn accounts_switch(app: AppHandle, provider: Provider, id: String) -> Result<Vec<ProviderAccounts>, String> {
+    // A token refresh in flight would save its new tokens over the ones
+    // this switch is about to hand the CLI.
+    let _r = REFRESH.lock().await;
     blocking(app, move |app| switch(&app, provider, &id)).await
 }
 
@@ -599,6 +602,302 @@ fn remove(app: &AppHandle, provider: Provider, id: &str) -> Result<Vec<ProviderA
     list(app)
 }
 
+// ------------------------------------------------------------------ usage limits
+//
+// How much of its 5-hour and weekly limit each saved account has left. The
+// account in use is asked about with the token its CLI keeps fresh (and the
+// cache the pane pills share). A saved account nobody is using has only the
+// tokens OpenTerm sealed away; once its access token lapses it's refreshed
+// here, exactly as the CLI would, and the new tokens are sealed back so a
+// later switch hands the CLI a working login.
+
+use crate::usage::UsageLimit;
+
+/// One refresh or switch at a time, held across the network call. Both
+/// rewrite an account's tokens, and refresh tokens may be single use.
+static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+const CLAUDE_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
+const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+const CLAUDE_DEFAULT_SCOPES: &str = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
+const CODEX_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+const CODEX_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+
+/// Refresh a little before the real expiry so the usage call can't race it.
+const EXPIRY_MARGIN_MS: i64 = 120_000;
+
+struct CachedUsage {
+    limit: UsageLimit,
+    checked_at: i64,
+}
+
+fn usage_cache() -> &'static Mutex<std::collections::HashMap<String, CachedUsage>> {
+    static CACHE: std::sync::OnceLock<Mutex<std::collections::HashMap<String, CachedUsage>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Runs `f` on a blocking thread under the accounts lock, without the
+/// network check `blocking` does first.
+async fn locked<T: Send + 'static>(
+    app: &AppHandle,
+    f: impl FnOnce(&AppHandle) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _g = guard();
+        f(&app)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The usage limits of one saved account. Never fails outright: problems
+/// come back as `error`, beside the last numbers that were known, if any.
+#[tauri::command]
+pub async fn accounts_usage(app: AppHandle, provider: Provider, id: String) -> Result<UsageLimit, String> {
+    let key = format!("{}:{id}", provider.id());
+    let now = crate::usage::now_ms();
+    // Anthropic throttles this endpoint hard; ChatGPT's is relaxed.
+    let ttl = match provider {
+        Provider::Claude => 120_000,
+        _ => 45_000,
+    };
+    let cached = usage_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .map(|c| (c.limit.clone(), c.checked_at));
+    if let Some((limit, at)) = &cached {
+        // Failures are retried sooner than successes are refreshed.
+        let wait = if limit.error.is_some() { 30_000 } else { ttl };
+        if now - at < wait {
+            return Ok(limit.clone());
+        }
+    }
+
+    let harness = match provider {
+        Provider::Claude => "claude-code",
+        Provider::Codex => "codex",
+        Provider::Gemini => "gemini",
+    };
+    let limit = match account_usage(&app, provider, &id).await {
+        Ok(u) => u,
+        Err(e) => match cached {
+            // Keep showing what was last known, marked with why it's not newer.
+            Some((mut last, _)) if last.available => {
+                last.error = Some(e);
+                last
+            }
+            _ => UsageLimit { harness: harness.into(), error: Some(e), fetched_at: now, ..Default::default() },
+        },
+    };
+    usage_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, CachedUsage { limit: limit.clone(), checked_at: now });
+    Ok(limit)
+}
+
+async fn account_usage(app: &AppHandle, provider: Provider, id: &str) -> Result<UsageLimit, String> {
+    if provider == Provider::Gemini {
+        return Err("Gemini CLI doesn't report usage limits.".into());
+    }
+    let _r = REFRESH.lock().await;
+
+    let want = id.to_string();
+    let (saved, active) = locked(app, move |app| {
+        let saved = load(&file_for(&store_dir(app, provider)?, &want))
+            .ok_or("This account is no longer saved.")?;
+        let active = read_live(provider).is_some_and(|l| l.id == want);
+        Ok((saved, active))
+    })
+    .await?;
+
+    if active {
+        // The CLI owns this login and keeps its token fresh; share its cache.
+        let u = match provider {
+            Provider::Claude => crate::usage::claude_usage_limit().await?,
+            _ => crate::usage::codex_usage_limit().await?,
+        };
+        return if u.available { Ok(u) } else { Err(u.error.unwrap_or_else(|| "Usage unavailable.".into())) };
+    }
+
+    let now = crate::usage::now_ms();
+    match provider {
+        Provider::Claude => {
+            let mut oauth = saved.payload.get("oauth").cloned().ok_or("This saved login is incomplete.")?;
+            let fresh = oauth
+                .get("expiresAt")
+                .and_then(Value::as_i64)
+                .is_some_and(|exp| exp - EXPIRY_MARGIN_MS > now);
+            if !fresh || text(&oauth, "accessToken").is_empty() {
+                oauth = refresh_claude(&oauth).await?;
+                let mut payload = saved.payload.clone();
+                payload["oauth"] = oauth.clone();
+                store_refreshed(app, provider, id, saved.payload, payload).await?;
+            }
+            crate::usage::fetch_claude_usage(&text(&oauth, "accessToken")).await
+        }
+        Provider::Codex => {
+            let raw = saved.payload.as_str().ok_or("This saved login is incomplete.")?;
+            let mut auth: Value = serde_json::from_str(raw).map_err(|_| "This saved login is incomplete.")?;
+            if !auth.get("tokens").is_some_and(Value::is_object) {
+                return Err("API-key logins have no subscription limits.".into());
+            }
+            let access = text(&auth["tokens"], "access_token");
+            let fresh = jwt_claims(&access)
+                .and_then(|c| c.get("exp").and_then(Value::as_i64))
+                .is_some_and(|exp| exp * 1000 - EXPIRY_MARGIN_MS > now);
+            if !fresh {
+                auth = refresh_codex(auth).await?;
+                let out = serde_json::to_string_pretty(&auth).map_err(|e| e.to_string())?;
+                store_refreshed(app, provider, id, saved.payload, Value::String(out)).await?;
+            }
+            let tokens = &auth["tokens"];
+            let account = text(tokens, "account_id");
+            crate::usage::fetch_codex_usage(
+                &text(tokens, "access_token"),
+                Some(account.as_str()).filter(|s| !s.is_empty()),
+            )
+            .await
+        }
+        Provider::Gemini => unreachable!(),
+    }
+}
+
+fn refresh_failed(provider: Provider, status: u16) -> String {
+    if matches!(status, 400 | 401 | 403) {
+        format!("This {} login has expired. Switch to it and sign in again.", provider.name())
+    } else {
+        format!("Couldn't renew this {} login ({status}). Trying again shortly.", provider.name())
+    }
+}
+
+async fn post_token(provider: Provider, url: &str, body: Value) -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Couldn't reach the sign-in server: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(refresh_failed(provider, status.as_u16()));
+    }
+    resp.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+/// Swaps a Claude refresh token for a new access token, the way Claude Code does.
+async fn refresh_claude(oauth: &Value) -> Result<Value, String> {
+    let refresh = text(oauth, "refreshToken");
+    if refresh.is_empty() {
+        return Err(refresh_failed(Provider::Claude, 401));
+    }
+    let scopes = oauth
+        .get("scopes")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| CLAUDE_DEFAULT_SCOPES.to_string());
+    let body = json!({
+        "grant_type": "refresh_token",
+        "refresh_token": refresh,
+        "client_id": CLAUDE_CLIENT_ID,
+        "scope": scopes,
+    });
+    let v = post_token(Provider::Claude, CLAUDE_TOKEN_URL, body).await?;
+    let access = text(&v, "access_token");
+    if access.is_empty() {
+        return Err("The sign-in server sent no token.".into());
+    }
+    let now = crate::usage::now_ms();
+    let mut out = oauth.clone();
+    out["accessToken"] = json!(access);
+    if let Some(r) = v.get("refresh_token").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        out["refreshToken"] = json!(r);
+    }
+    if let Some(s) = v.get("expires_in").and_then(Value::as_i64) {
+        out["expiresAt"] = json!(now + s * 1000);
+    }
+    if let Some(s) = v.get("refresh_token_expires_in").and_then(Value::as_i64) {
+        out["refreshTokenExpiresAt"] = json!(now + s * 1000);
+    }
+    Ok(out)
+}
+
+/// Same for Codex's ChatGPT login; `auth` is the whole auth.json.
+async fn refresh_codex(mut auth: Value) -> Result<Value, String> {
+    let refresh = text(&auth["tokens"], "refresh_token");
+    if refresh.is_empty() {
+        return Err(refresh_failed(Provider::Codex, 401));
+    }
+    let body = json!({
+        "client_id": CODEX_CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_token": refresh,
+        "scope": "openid profile email",
+    });
+    let v = post_token(Provider::Codex, CODEX_TOKEN_URL, body).await?;
+    if text(&v, "access_token").is_empty() {
+        return Err("The sign-in server sent no token.".into());
+    }
+    for key in ["id_token", "access_token", "refresh_token"] {
+        if let Some(s) = v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            auth["tokens"][key] = json!(s);
+        }
+    }
+    auth["last_refresh"] = json!(iso_now());
+    Ok(auth)
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.fffZ`, UTC, as Codex writes `last_refresh`.
+fn iso_now() -> String {
+    let ms = crate::usage::now_ms();
+    let secs = ms.div_euclid(1000);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:03}Z",
+        crate::usage::day_key(days * 86_400_000),
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        ms.rem_euclid(1000)
+    )
+}
+
+/// Seals refreshed tokens back over the saved copy, unless that copy moved on
+/// meanwhile (a sign-in captured newer ones). If the account became the live
+/// login, the CLI gets the new tokens too: its old refresh token may be spent.
+async fn store_refreshed(
+    app: &AppHandle,
+    provider: Provider,
+    id: &str,
+    before: Value,
+    after: Value,
+) -> Result<(), String> {
+    let id = id.to_string();
+    locked(app, move |app| {
+        let dir = store_dir(app, provider)?;
+        let path = file_for(&dir, &id);
+        let Some(mut saved) = load(&path) else { return Ok(()) };
+        if saved.payload != before {
+            return Ok(());
+        }
+        saved.payload = after;
+        if read_live(provider).is_some_and(|l| l.id == id) {
+            apply(provider, &saved.payload)?;
+        }
+        let sealed = seal(&serde_json::to_vec(&saved).map_err(|e| e.to_string())?)?;
+        write_atomic(&path, &sealed)
+    })
+    .await
+}
+
 /// Gets a CLI ready for another sign-in and returns the command that starts
 /// one. The current login is saved first, so signing in over it loses nothing.
 #[tauri::command]
@@ -622,4 +921,24 @@ fn begin_login(app: &AppHandle, provider: Provider) -> Result<String, String> {
         }
     }
     .to_string())
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn iso_now_is_rfc3339_utc() {
+        let s = iso_now();
+        assert_eq!(s.len(), 24, "{s}");
+        assert!(s.ends_with('Z') && &s[10..11] == "T", "{s}");
+        let back = crate::usage::parse_iso_ms(&s).expect("parses");
+        assert!((crate::usage::now_ms() - back).abs() < 5_000, "{s}");
+    }
+
+    #[test]
+    fn refresh_errors_read_as_sign_in_again() {
+        assert!(refresh_failed(Provider::Claude, 400).contains("sign in again"));
+        assert!(refresh_failed(Provider::Codex, 503).contains("Trying again"));
+    }
 }
