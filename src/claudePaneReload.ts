@@ -212,7 +212,8 @@ export async function reloadClaudeInPlace(paneId: string, pane: ReloadPane, sess
   failed = true;
   void invoke("claude_stub_transcript_delete", { sessionId: stub }).catch(() => {});
   if (!back) return { ok: false, retry: false, why: "/resume didn't take" };
-  await quiet(paneId, 80, 4000);
+  // A long history paints in bursts after the prompt box is already up.
+  await quiet(paneId, 160, 4000);
   if (!(await until(() => !!readClaudePrompt(pane.screenRows())?.empty, 2000)))
     return { ok: false, retry: false, why: "no prompt after /resume" };
 
