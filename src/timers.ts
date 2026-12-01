@@ -16,8 +16,14 @@ export interface Timer {
   id: string;
   /** What it's for. May be empty. */
   goal: string;
-  /** The length it was set to (grows with "+1 min"). */
+  /** The length of the current countdown (grows with "+1 min"; a snooze's
+   *  length while snoozed). */
   durationMs: number;
+  /** The length the user set; "Again" and "Restart" run this. Missing on
+   *  timers saved before it existed (then durationMs). */
+  setMs?: number;
+  /** Counting down a snooze rather than the timer itself. */
+  snoozed?: boolean;
   /** Epoch ms it ends at, while running. */
   endsAt: number | null;
   /** Time left, while paused. */
@@ -136,6 +142,7 @@ export function startTimer(durationMs: number, goal: string): Timer {
     id: uid(),
     goal: goal.trim().slice(0, 80),
     durationMs: ms,
+    setMs: ms,
     endsAt: Date.now() + ms,
     remainingMs: ms,
     state: "running",
@@ -165,11 +172,18 @@ export function resumeTimer(t: Timer): void {
   changed();
 }
 
-/** Adds time; on a finished timer it starts a new countdown of that length
- *  (snooze). */
+/** The length the user set the timer to. */
+export function lengthOf(t: Timer): number {
+  return t.setMs ?? t.durationMs;
+}
+
+/** Adds time; on a finished timer it snoozes: a countdown of that length,
+ *  after which "Again" still runs the length the user set. */
 export function addTime(t: Timer, ms: number): void {
   if (t.state === "ringing" || t.state === "done") {
     if (t.state === "ringing") stopRinging();
+    t.setMs = lengthOf(t);
+    t.snoozed = true;
     t.state = "running";
     t.durationMs = ms;
     t.endsAt = Date.now() + ms;
@@ -186,8 +200,12 @@ export function addTime(t: Timer, ms: number): void {
   changed();
 }
 
+/** Runs the timer again from the length the user set. */
 export function restartTimer(t: Timer): void {
   if (t.state === "ringing") stopRinging();
+  t.durationMs = lengthOf(t);
+  t.setMs = t.durationMs;
+  t.snoozed = false;
   t.state = "running";
   t.endsAt = Date.now() + t.durationMs;
   t.remainingMs = t.durationMs;
@@ -239,7 +257,7 @@ function finished(t: Timer, ringing: boolean, whileClosed = false): void {
   addInboxItem({
     kind: "timer",
     title: t.goal ? `Time's up: ${t.goal}` : "Time's up",
-    message: `${formatDuration(t.durationMs)} timer${whileClosed ? " (finished while OpenTerm was closed)" : ""}`,
+    message: `${formatDuration(lengthOf(t))} timer${t.snoozed ? " (snoozed)" : ""}${whileClosed ? " (finished while OpenTerm was closed)" : ""}`,
   });
   changed();
   if (!whileClosed) firedListeners.forEach((f) => f(t));
@@ -320,6 +338,11 @@ export function formatClock(ms: number): string {
   const m = Math.floor((total % 3600) / 60);
   const s = String(total % 60).padStart(2, "0");
   return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}
+
+/** "25m", "1h 30m", "45s" — for tight buttons. */
+export function formatShort(ms: number): string {
+  return formatDuration(ms).replace(/ (h|min|s)/g, (_, u: string) => u[0]);
 }
 
 /** "25 min", "1 h 30 min", "45 s". */

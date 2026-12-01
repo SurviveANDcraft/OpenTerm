@@ -22,6 +22,8 @@ import {
   featuredTimer,
   formatClock,
   formatDuration,
+  formatShort,
+  lengthOf,
   onTimerFired,
   onTimersChange,
   parseDuration,
@@ -179,8 +181,9 @@ export function createTimerWidget(opts: { onShownChange(): void }): TimerWidget 
   const doneGoal = h("div", "tm-donegoal");
   const doneBtns = h("div", "tm-donebtns");
   const bStop = button("tm-c tm-c-main tm-c-wide", "Stop", "Stop the alarm", () => stopRinging());
-  const bSnooze = button("tm-c tm-c-side", "+5 min", "Snooze for five minutes", withSel((t) => addTime(t, 5 * 60_000)));
-  const bAgain = button("tm-c tm-c-side", `${svg(restartSvg, 12)}Again`, "Run it again", withSel(restartTimer));
+  const SNOOZE_MS = 5 * 60_000;
+  const bSnooze = button("tm-c tm-c-side", "Snooze 5m", "Snooze: ring again in five minutes", withSel((t) => addTime(t, SNOOZE_MS)));
+  const bAgain = button("tm-c tm-c-side", "", "Run it again", withSel(restartTimer));
   const bDismiss = button("tm-c tm-c-main tm-c-wide", "Dismiss", "Clear finished timers", () => {
     dismissDone();
     selectedId = null;
@@ -409,7 +412,7 @@ export function createTimerWidget(opts: { onShownChange(): void }): TimerWidget 
     newToggle.hidden = !t || composing;
 
     if (t && !finished) {
-      bigGoal.textContent = t.goal || formatDuration(t.durationMs);
+      bigGoal.textContent = t.snoozed ? `Snoozed${t.goal ? ` · ${t.goal}` : ""}` : t.goal || formatDuration(t.durationMs);
       bToggle.innerHTML = t.state === "running" ? svg(pauseSvg, 20) : svg(playSvg, 20);
       bToggle.title = t.state === "running" ? "Pause" : "Resume";
       bToggle.setAttribute("aria-label", bToggle.title);
@@ -420,7 +423,15 @@ export function createTimerWidget(opts: { onShownChange(): void }): TimerWidget 
       doneView.classList.toggle("ringing", ringing);
       doneView.classList.toggle("no-anim", !store.state.settings.timerAnimation);
       doneTitle.textContent = ringing ? "Time's up" : "Done";
-      doneGoal.textContent = t!.goal ? `${t!.goal} · ${formatDuration(t!.durationMs)}` : `${formatDuration(t!.durationMs)} timer`;
+      const len = lengthOf(t!);
+      const what = t!.goal ? `${t!.goal} · ${formatDuration(len)}` : `${formatDuration(len)} timer`;
+      doneGoal.textContent = t!.snoozed ? `${what} · snoozed` : what;
+      // "Again" names the length it runs, so it can't be mistaken for the
+      // snooze; a snooze as long as the timer itself would just repeat it.
+      bAgain.innerHTML = `${svg(restartSvg, 12)}Again ${formatShort(len)}`;
+      bAgain.title = `Run the ${formatDuration(len)} timer again`;
+      bAgain.setAttribute("aria-label", bAgain.title);
+      bSnooze.hidden = len === SNOOZE_MS;
       bStop.hidden = !ringing;
       bDismiss.hidden = ringing;
     }
