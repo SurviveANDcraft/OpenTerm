@@ -191,6 +191,10 @@ const APPROVAL_OPTION_LABEL = new RegExp(
     String.raw`^Yes, allow\b`,
     String.raw`^Yes, and don't ask again\b`,
     String.raw`^No, and tell Claude\b`,
+    String.raw`^Yes, and auto-accept edits\b`,
+    String.raw`^Yes, manually approve edits\b`,
+    String.raw`^Yes, and bypass permissions\b`,
+    String.raw`^No, keep planning\b`,
     String.raw`^Type your own answer\b`,
     String.raw`^Type something\.?$`,
     String.raw`^Chat about this\b`,
@@ -765,6 +769,11 @@ const screenFlagged = new Set<string>();
  *  an error line, or a prompt mid-redraw, after the user acted on it; this
  *  stops that same thing from chiming again on the next settle. */
 const screenAcked = new Map<string, string>();
+/** Per pane, the prompt/error the user dismissed by clicking the pane. That
+ *  same thing never flags the pane again — whatever source keeps reporting it
+ *  — until it's gone (hooks say so, or the user types into the pane). A new
+ *  prompt has a new sig and flags as usual. */
+const dismissedSig = new Map<string, string>();
 
 const TAIL_WINDOW = 3000; // chars of recent (decoded, ANSI-stripped) output kept per pane
 const PROMPT_LINES = 6; // only the last few non-empty lines are inspected for a live prompt
@@ -780,6 +789,21 @@ export function onAttentionChange(fn: AttentionListener): void {
 
 export function isPaneWaiting(id: string): boolean {
   return needsAttention.get(id) ?? false;
+}
+
+/** Like isPaneWaiting, but also true for a prompt the user dismissed and
+ *  hasn't answered yet — for callers that must never type into a prompt. */
+export function isPaneBlocked(id: string): boolean {
+  return isPaneWaiting(id) || dismissedSig.has(id);
+}
+
+/** The user clicked a flagged pane: they've seen it. Drop the dot and the
+ *  glow, and keep this same prompt/error from raising them again. */
+export function dismissPaneAttention(id: string): void {
+  if (!needsAttention.get(id)) return;
+  const sig = chimedSig.get(id);
+  if (sig) dismissedSig.set(id, sig);
+  setAttention(id, false);
 }
 
 /** True when an agent harness in this pane is mid-turn — actively generating,
@@ -893,6 +917,8 @@ function raise(
 ): void {
   // Blocked on a question, or dead: either way it is not mid-turn any more.
   setWorking(id, false);
+  if (dismissedSig.get(id) === sig) return;
+  dismissedSig.delete(id);
   setAttention(id, true, kind);
   if (chimedSig.get(id) === sig) return;
   chimedSig.set(id, sig);
@@ -976,6 +1002,7 @@ export function clearPaneAttention(id: string, data = ""): void {
     const sig = chimedSig.get(id);
     if (sig) screenAcked.set(id, sig);
   }
+  dismissedSig.delete(id);
   tails.delete(id);
   chimedSig.delete(id);
   const pending = settleTimers.get(id);
@@ -1006,6 +1033,7 @@ export function forgetPane(id: string): void {
   chimedSig.delete(id);
   screenFlagged.delete(id);
   screenAcked.delete(id);
+  dismissedSig.delete(id);
   const pending = settleTimers.get(id);
   if (pending !== undefined) {
     clearTimeout(pending);
@@ -1193,6 +1221,7 @@ export function setHookDriven(id: string, on: boolean, screenErrors = false): vo
     settleTimers.delete(id);
   }
   screenFlagged.delete(id);
+  dismissedSig.delete(id);
   tails.delete(id);
   chimedSig.delete(id);
   workingSig.delete(id);
@@ -1217,6 +1246,7 @@ export function applyHookStatus(id: string, st: HookPaneStatus, silent = false):
     // Mark it as chimed so the live event stream won't announce it again.
     screenFlagged.delete(id);
     setWorking(id, false);
+    if (dismissedSig.get(id) === st.attention.sig) return;
     setAttention(id, true, st.attention.kind);
     chimedSig.set(id, st.attention.sig);
     return;
@@ -1233,6 +1263,8 @@ export function applyHookStatus(id: string, st: HookPaneStatus, silent = false):
   // next turn starts — which is when the hooks report working again.
   if (screenFlagged.has(id) && !st.working) return;
   screenFlagged.delete(id);
+  // Whatever was dismissed has been resolved: the next one is news.
+  dismissedSig.delete(id);
   if (needsAttention.get(id)) {
     setAttention(id, false);
     chimedSig.delete(id);
@@ -1249,8 +1281,15 @@ export function setHookHandlers(input: (id: string, data: string) => void, forge
  *  ever used to *end* a turn the hooks couldn't see end (the user pressed Esc,
  *  or rejected a permission) — never to start one. */
 export function screenShowsWorking(id: string): boolean {
+  return screenWorkingText(id) !== "";
+}
+
+/** Every mid-turn footer line on the pane right now, joined ("" if none). A
+ *  caller comparing it across checks can tell a live, animating footer from
+ *  a leftover line that merely reads like one. */
+export function screenWorkingText(id: string): string {
   const screen = readScreen(id, WORKING_SCREEN_LINES);
-  return !!screen && screen.split("\n").some(isWorkingLine);
+  return screen ? screen.split("\n").filter(isWorkingLine).join("\n") : "";
 }
 
 /** Whether a blocking prompt panel is painted on the pane right now — the same

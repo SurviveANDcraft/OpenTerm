@@ -7,7 +7,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { killPty, resizePty, spawnPty, writePty } from "./pty";
-import { clearPaneAttention, forgetPane, onAttentionChange } from "./attention";
+import { clearPaneAttention, dismissPaneAttention, forgetPane, onAttentionChange } from "./attention";
 import {
   clearQueue,
   forgetPane as forgetPaneQueue,
@@ -673,6 +673,9 @@ export class PaneTerm {
       }
     }, true);
     this.el.addEventListener("focusin", () => handlers.onFocus(id));
+    // Clicking a flagged pane is the user saying "seen it": drop the glow and
+    // dot for that prompt, so a stale one can't keep nagging.
+    this.el.addEventListener("pointerdown", () => dismissPaneAttention(id), true);
     bar.addEventListener("mousedown", () => handlers.onFocus(id));
 
     // ---- search behavior ----

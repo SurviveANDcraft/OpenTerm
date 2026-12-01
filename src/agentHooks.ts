@@ -5,6 +5,7 @@ import {
   isHookDriven,
   screenShowsPrompt,
   screenShowsWorking,
+  screenWorkingText,
   setHookDriven,
   setHookHandlers,
   type HookPaneStatus,
@@ -69,6 +70,12 @@ interface PaneHook {
   /** Polls in a row the process tree showed no agent in this pane. */
   missing: number;
   timers: number[];
+  /** When the user last answered a permission from the keyboard. */
+  answeredAt: number;
+  /** Stale-ask watch (see reapStaleAsks): the working footer last seen while
+   *  an ask was up with no dialog on screen, and how often it has moved. */
+  staleText: string;
+  staleMoves: number;
 }
 
 /** Tools that put a question, not a permission, in front of the user. */
@@ -86,6 +93,17 @@ const VERIFY_MS = [1500, 4500];
 /** Process-tree polls (3s apart) with no agent in a pane before its hook state
  *  is dropped — the agent crashed or was killed without a SessionEnd. */
 const MISSING_POLLS = 2;
+
+/** A notification that a permission dialog opened, arriving this soon after
+ *  the user answered one, is the late echo of that same dialog: every hook is
+ *  its own process, so its event can land after the keystroke that closed it. */
+const LATE_NOTIFY_MS = 5000;
+
+/** How often an open ask is checked against the screen, and how many times in
+ *  a row the agent's working footer must be caught animating, with no dialog
+ *  painted, before the ask counts as resolved without us hearing about it. */
+const STALE_POLL_MS = 1000;
+const STALE_MOVES = 3;
 
 const panes = new Map<string, PaneHook>();
 const raiseTimers = new Map<string, number>();
@@ -118,6 +136,9 @@ function fresh(agent: string, root: string): PaneHook {
     epoch: 0,
     missing: 0,
     timers: [],
+    answeredAt: 0,
+    staleText: "",
+    staleMoves: 0,
   };
 }
 
@@ -290,7 +311,7 @@ function apply(ev: HookEvent): void {
           // Claude sends this for every dialog — alongside a PermissionRequest,
           // and alongside its own question tool. It only stands alone when
           // nothing else has described what's on screen.
-          if (!p.asks.size) {
+          if (!p.asks.size && Date.now() - p.answeredAt > LATE_NOTIFY_MS) {
             p.asks.set("notify", { kind: "permission", tool: null, detail: ev.message, exact: false });
           }
           break;
@@ -401,6 +422,7 @@ function onInput(id: string, data: string): void {
       // happens next may be minutes away — the approved tool's PostToolUse
       // only fires when it finishes — so act on the answer now.
       p.asks.clear();
+      p.answeredAt = Date.now();
       p.working = true;
       render(id);
       verifyLater(id, p, (q) => {
@@ -450,6 +472,39 @@ async function reapMissing(): Promise<void> {
   }
 }
 
+/** An ask can be resolved without any hook saying so — a permission another
+ *  hook or the auto-mode classifier approved after the settle delay, a dialog
+ *  echoed late, one answered somewhere we can't see. The agent then runs on
+ *  while the pane still says it needs you. The screen settles it: an agent
+ *  whose working footer keeps animating, with no dialog painted, is not
+ *  blocked on anything. Moving text is required — a leftover footer line that
+ *  just sits there proves nothing. */
+function reapStaleAsks(): void {
+  for (const [id, p] of panes) {
+    const reset = () => {
+      p.staleText = "";
+      p.staleMoves = 0;
+    };
+    if (!p.asks.size || !shownSig.has(id) || screenShowsPrompt(id)) {
+      reset();
+      continue;
+    }
+    const text = screenWorkingText(id);
+    if (!text) {
+      reset();
+      continue;
+    }
+    if (p.staleText && text !== p.staleText) p.staleMoves++;
+    p.staleText = text;
+    if (p.staleMoves >= STALE_MOVES) {
+      reset();
+      p.asks.clear();
+      p.working = true;
+      render(id);
+    }
+  }
+}
+
 function dropAll(): void {
   for (const id of [...panes.keys()]) drop(id);
 }
@@ -488,6 +543,7 @@ export async function syncAgentHooks(on: boolean): Promise<{ claude: string; cod
     replaying = false;
     buffered.sort((a, b) => a.seq - b.seq).forEach(apply);
     window.setInterval(() => void reapMissing(), 3000);
+    window.setInterval(reapStaleAsks, STALE_POLL_MS);
   }
   try {
     return await invoke<{ claude: string; codex: string }>("agent_hooks_sync", { enabled: on });

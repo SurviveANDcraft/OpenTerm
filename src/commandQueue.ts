@@ -1,5 +1,5 @@
 import { writePty } from "./pty";
-import { isPaneWaiting } from "./attention";
+import { isPaneBlocked } from "./attention";
 
 /** Per-pane command queue: `Ctrl+Shift+Enter` stashes a command line for a
  *  pane and it's typed in automatically the next time that pane is sitting
@@ -192,7 +192,7 @@ function tick(id: string): void {
   const now = Date.now();
   if (now - (lastOutputAt.get(id) ?? 0) < SETTLE_MS) return; // still producing output
   if (now - (lastDispatchAt.get(id) ?? 0) < DISPATCH_COOLDOWN_MS) return;
-  if (isPaneWaiting(id)) return; // a y/n or menu prompt — never answer it with a queued command
+  if (isPaneBlocked(id)) return; // a y/n or menu prompt — never answer it with a queued command
   const read = readySources.get(id);
   if (!read) return;
   const { before, alternate } = read();
