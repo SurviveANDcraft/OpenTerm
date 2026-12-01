@@ -138,6 +138,8 @@ export interface PaneHandlers {
    *  a fresh thread in the pane's folder; null: no thread item. */
   threadAction(id: string): "move" | "new" | null;
   onOpenInThread(id: string): void;
+  /** Input arrived while it is held (see PaneTerm.holdInput). */
+  onHeldInput?(id: string): void;
   /** Alt+click on a link in the terminal output: show the URL in an embedded
    *  browser pane rather than handing it to the OS browser. */
   onOpenBrowser(id: string, url: string): void;
@@ -236,6 +238,9 @@ export class PaneTerm {
    *  otherwise the shell underneath it. See renderPaneIcon. */
   private agentIcon: HTMLElement;
   private agentBrand: AgentBrand | null = null;
+  /** "Live" tag while this pane's agent is live-synced with a thread. */
+  private liveBadge: HTMLElement;
+  private liveSync = false;
   /** Set once the PTY is spawned, from the shell it was actually started with;
    *  null before that, which is what keeps a not-yet-spawned pane iconless
    *  instead of briefly guessing. */
@@ -286,6 +291,12 @@ export class PaneTerm {
   /** Everything typed into the pane goes through here: keystrokes, pastes and
    *  input the Agents assistant types on the user's behalf. */
   private sendInput: (data: string) => void = () => {};
+  /** Something was typed into the pane since the last Enter: whatever an
+   *  agent's input box shows is the user's draft, not a suggestion it drew. */
+  typedSinceSubmit = false;
+  /** Input kept back while held (see holdInput), in arrival order. */
+  private held: string[] | null = null;
+  private syncPill: HTMLElement;
   /** Pane action buttons whose tooltip shows the action's live keybind — refreshed
    *  in applySettings() whenever the user rebinds a shortcut. */
   private actionButtons: { el: HTMLButtonElement; action: Action }[] = [];
@@ -384,7 +395,12 @@ export class PaneTerm {
 
     this.usagePill = createPaneUsagePill();
 
-    bar.append(attnDot, this.agentIcon, this.titleEl, this.usagePill.el, this.queueBadge, actions);
+    this.liveBadge = document.createElement("span");
+    this.liveBadge.className = "pane-live";
+    this.liveBadge.textContent = "Live";
+    this.liveBadge.title = "Live with a thread: what's said here or there shows up in both as it happens.";
+    this.liveBadge.hidden = true;
+    bar.append(attnDot, this.agentIcon, this.titleEl, this.liveBadge, this.usagePill.el, this.queueBadge, actions);
 
     // ---- right-click menu: Rename / Queue command / Usage & Costs / Close ----
     const ctxMenu = document.createElement("div");
@@ -531,7 +547,15 @@ export class PaneTerm {
     hint.className = "drop-hint";
     overlay.appendChild(hint);
 
-    this.el.append(bar, this.termHost, this.searchBar, this.queueBar, overlay);
+    // Shown while the pane's agent catches up with a thread on the same
+    // conversation (see setSyncStatus).
+    this.syncPill = document.createElement("div");
+    this.syncPill.className = "pane-sync-pill";
+    this.syncPill.setAttribute("role", "status");
+    this.syncPill.append(document.createElement("span"), document.createElement("span"));
+    (this.syncPill.firstChild as HTMLElement).className = "pane-sync-dot";
+
+    this.el.append(bar, this.termHost, this.searchBar, this.queueBar, overlay, this.syncPill);
 
     // ---- xterm ----
     this.term = new Terminal({
@@ -618,9 +642,19 @@ export class PaneTerm {
     });
 
     this.sendInput = (d) => {
+      if (this.held) {
+        this.held.push(d);
+        handlers.onHeldInput?.(id);
+        return;
+      }
       void writePty(id, d);
       clearPaneAttention(id, d);
       this.trackInput(d, handlers);
+      // Enter, Ctrl+C and Ctrl+U leave an agent's input box empty.
+      if (/[\r\x03\x15]/.test(d)) this.typedSinceSubmit = /[^\r\x03\x15]$/.test(d);
+      // Anything else may put text there (keys, a paste, history), except
+      // focus and mouse reports.
+      else if (d && !/^\x1b\[(?:[IO]|<?[\d;]+[Mm])$/.test(d)) this.typedSinceSubmit = true;
     };
     this.term.onData(this.sendInput);
     onAttentionChange((paneId, waiting) => {
@@ -1223,6 +1257,57 @@ export class PaneTerm {
     return lines.slice(-count).join("\n");
   }
 
+  /** Every row of the visible screen, top to bottom, right-trimmed. Faint
+   *  text is left out: TUIs draw an empty input's placeholder that way. */
+  screenRows(): string[] {
+    const buf = this.term.buffer.active;
+    const rows: string[] = [];
+    const cell = buf.getNullCell();
+    for (let y = 0; y < this.term.rows; y++) {
+      const line = buf.getLine(buf.baseY + y);
+      let text = "";
+      for (let x = 0; line && x < line.length; x++) {
+        if (!line.getCell(x, cell) || !cell.getWidth()) continue;
+        text += cell.isDim() ? " ".repeat(cell.getWidth()) : cell.getChars() || " ";
+      }
+      rows.push(text.replace(/\s+$/, ""));
+    }
+    return rows;
+  }
+
+  /** Keeps whatever is typed into the pane (keystrokes, pastes, the Agents
+   *  assistant) from reaching the program until releaseInput. Programmatic
+   *  writes straight to the PTY still go through. */
+  holdInput(): void {
+    if (!this.held) this.held = [];
+  }
+
+  /** How many inputs are held right now. */
+  get heldCount(): number {
+    return this.held?.length ?? 0;
+  }
+
+  /** Ends a hold. With `deliver`, the held input is sent on in order, an
+   *  Enter split from the text before it so the program reads a submit, not
+   *  a pasted newline. Without, it is dropped. */
+  async releaseInput(deliver: boolean): Promise<void> {
+    const held = this.held;
+    this.held = null;
+    if (!deliver || !held?.length || this.disposed) return;
+    const parts = held.join("").split(/(\r)/).filter(Boolean);
+    for (let i = 0; i < parts.length; i++) {
+      if (this.disposed) return;
+      if (parts[i] === "\r" && i > 0 && parts[i - 1] !== "\r") await new Promise((r) => setTimeout(r, 60));
+      this.sendInput(parts[i]);
+    }
+  }
+
+  /** A small status pill over the top of the terminal; null hides it. */
+  setSyncStatus(text: string | null): void {
+    if (text) (this.syncPill.lastChild as HTMLElement).textContent = text;
+    this.syncPill.classList.toggle("visible", !!text);
+  }
+
   /** Where the cursor currently sits, for the queue's "is this terminal idle at
    *  its prompt?" check (see commandQueue.ts). Reads straight from xterm's own
    *  buffer, so it reflects exactly what's rendered rather than re-parsing raw
@@ -1231,9 +1316,16 @@ export class PaneTerm {
    *  and the cursor is parked at the start of a fresh line. */
   private promptContext(): PromptContext {
     const buf = this.term.buffer.active;
-    const line = buf.getLine(buf.baseY + buf.cursorY);
+    const y = buf.baseY + buf.cursorY;
+    const line = buf.getLine(y);
+    let before = line ? line.translateToString(true, 0, buf.cursorX) : "";
+    // A prompt longer than the pane (a deep folder) wraps: read it whole.
+    for (let r = y, n = 0; n < 8 && buf.getLine(r)?.isWrapped; n++) {
+      r--;
+      before = (buf.getLine(r)?.translateToString(false) ?? "") + before;
+    }
     return {
-      before: line ? line.translateToString(true, 0, buf.cursorX) : "",
+      before,
       alternate: buf.type === "alternate",
     };
   }
@@ -1440,11 +1532,34 @@ export class PaneTerm {
    *  point the icon falls back to the shell underneath. Unlike the usage pill
    *  this covers every agent we have a logo for, not just the two with a usage
    *  endpoint. */
+  /** The agent CLI running in the pane right now, if one is recognised. */
+  get agent(): AgentBrand | null {
+    return this.agentBrand;
+  }
+
   setAgentBrand(brand: AgentBrand | null): void {
     if (brand === this.agentBrand) return;
     this.agentBrand = brand;
+    this.renderLiveBadge();
     this.setAgentLabel(brand ? markLabel(brand) : null);
     this.renderPaneIcon();
+  }
+
+  /** Live sync with a thread: each shows the other's turns as they happen
+   *  (Codex through a shared app-server, Claude Code through its transcript). */
+  setLiveSync(on: boolean): void {
+    if (on === this.liveSync) return;
+    this.liveSync = on;
+    this.renderLiveBadge();
+  }
+
+  get liveSynced(): boolean {
+    return this.liveSync;
+  }
+
+  /** Only while the agent itself is up: quitting it leaves a plain terminal. */
+  private renderLiveBadge(): void {
+    this.liveBadge.hidden = !(this.liveSync && (this.agentBrand === "codex" || this.agentBrand === "claude"));
   }
 
   /** Draws the mark for whatever the pane is running. The agent wins while one

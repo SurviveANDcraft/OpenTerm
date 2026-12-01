@@ -108,7 +108,8 @@ const RESUME_FLAG_ALIASES: Record<string, string[]> = {
 const RESUME_VALUE_FLAGS: Record<string, string[]> = {
   claude: ["--resume", "-r"],
   opencode: ["--session", "-s"],
-  codex: ["resume"],
+  // The live-sync server of an earlier run is gone: its flags never carry over.
+  codex: ["resume", "--remote", "--remote-auth-token-env"],
 };
 
 /** Agent CLI → the harness id the usage poller records sessions under, for the
@@ -129,19 +130,22 @@ const SESSION_RESUME_SYNTAX: Record<string, { flag?: string; subcommand?: string
 
 /** Rebuilds a remembered launch line so it reopens one *specific* conversation
  *  instead of whatever `--continue` happens to pick. Returns null when the agent
- *  has no id-based resume syntax, so the caller can fall back. */
+ *  has no id-based resume syntax, so the caller can fall back. `extra` is
+ *  appended as is (Codex live sync's `--remote …` flags). */
 export function buildSessionResumeCommand(
   line: string,
   agent: string,
-  sessionId: string
+  sessionId: string,
+  extra?: string | null
 ): string | null {
   const syn = SESSION_RESUME_SYNTAX[agent];
   if (!syn || !/^[\w.@:/-]+$/.test(sessionId)) return null;
   const base = stripResumeCommand(line, agent).trim();
   if (!base) return null;
-  if (syn.flag) return `${base} ${syn.flag} ${sessionId}`;
+  const tail = extra ? ` ${extra}` : "";
+  if (syn.flag) return `${base} ${syn.flag} ${sessionId}${tail}`;
   const tokens = base.split(/\s+/);
-  return [tokens[0], syn.subcommand!, sessionId, ...tokens.slice(1)].join(" ");
+  return [tokens[0], syn.subcommand!, sessionId, ...tokens.slice(1)].join(" ") + tail;
 }
 
 const baseName = (tok: string): string =>
@@ -220,6 +224,8 @@ export function stripResumeCommand(line: string, agent: string): string {
 export function applyResumePreference(line: string, resume: boolean): string {
   const agent = detectAgentCommand(line);
   if (!agent) return line.trim();
+  // Codex live sync's server is per run: never replay a stale `--remote`.
+  if (agent === "codex") line = line.replace(/\s--remote(?:-auth-token-env)?\s+\S+/gi, "");
   return resume ? buildResumeCommand(line, agent) : stripResumeCommand(line, agent);
 }
 

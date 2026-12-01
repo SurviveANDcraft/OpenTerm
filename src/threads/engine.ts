@@ -20,7 +20,8 @@ import {
 import { Runtime } from "./runtime";
 import { mcpConfigFor, toolsSignature } from "./appTools";
 import { defaultModel } from "./model";
-import { importTranscript, type ImportedJournal } from "./importTranscript";
+import { ClaudeTranscriptReader, importTranscript, journalLine, transcriptRecords, type ImportedJournal, type JournalRecord } from "./importTranscript";
+import { codexLive } from "./live";
 
 const ADAPTERS: Record<Harness, Adapter> = { claude, codex };
 /** An idle agent process is put to sleep after this long; the next prompt
@@ -37,11 +38,54 @@ export interface NewThreadOptions {
 export interface EngineHooks {
   /** A thread you aren't looking at finished, failed or needs you. */
   onAttention?(rt: Runtime, why: "done" | "error" | "approval"): void;
+  /** A live turn is starting: the agent is about to write to the conversation. */
+  onTurnStart?(rt: Runtime): void;
   /** A live turn ended (not a replay). */
   onTurnEnd?(rt: Runtime): void;
   /** Why this thread can't take a message right now (its terminal pane is
    *  busy with the same conversation), or null. */
   blockSend?(rt: Runtime): string | null;
+  /** The thread was opened in the view. */
+  onSelect?(rt: Runtime): void;
+}
+
+/** A terminal pane running Claude Code on the same conversation as a thread
+ *  (implemented by main.ts, which owns the panes). While one is attached the
+ *  thread is live with it: the pane's turns stream in from its transcript as
+ *  they are written, and the thread's messages are typed into the pane. */
+export interface PaneLink {
+  /** A pane's Claude Code is up on this thread's conversation. */
+  attached(rt: Runtime): boolean;
+  /** Waits up to `ms` for the pane to sit idle at an empty prompt on the
+   *  conversation, ready to be typed into. */
+  ready(rt: Runtime, ms: number): Promise<boolean>;
+  /** Types `text` into the pane's prompt; `beforeSubmit` runs right before
+   *  Enter. False when it couldn't (nothing was submitted). */
+  type(rt: Runtime, text: string, beforeSubmit: () => void): Promise<boolean>;
+  /** Stops the pane's running turn. */
+  interrupt(rt: Runtime): void;
+  /** Mid-turn per the hooks or the screen. */
+  working(rt: Runtime): boolean;
+  /** What the pane is waiting on the user for, or null. */
+  asking(rt: Runtime): { title: string; detail: string | null } | null;
+  /** Brings the pane on screen. */
+  reveal(rt: Runtime): void;
+  /** The pane's turn ended in its transcript. */
+  turnEnded(rt: Runtime, interrupted: boolean): void;
+}
+
+/** A thread following its pane's transcript. */
+interface Follow {
+  sid: string;
+  /** Byte offset of the next unread transcript line. */
+  end: number;
+  reader: ClaudeTranscriptReader;
+  timer: number;
+  ticking: boolean;
+  /** Prompts the thread typed into the pane, oldest first, until the
+   *  transcript echoes them back. */
+  typed: string[];
+  lastLineAt: number;
 }
 
 interface Deferred {
@@ -98,6 +142,10 @@ class Engine {
   /** The thread on screen; only others get the unread dot and chime. */
   visibleId: string | null = null;
   hooks: EngineHooks = {};
+  /** Set by main.ts: how to reach a terminal pane sharing a conversation. */
+  paneLink: PaneLink | null = null;
+  private follows = new Map<string, Follow>();
+  private followStarting = new Set<string>();
   private ios = new Map<string, IO>();
   private deferred = new Map<string, Deferred[]>();
   private listListeners = new Set<() => void>();
@@ -125,9 +173,14 @@ class Engine {
       const rt = this.threads.get(id);
       if (rt) {
         await host.attach(id, (ev) => this.onHostEvent(rt, ev));
+        rt.a.ws = (await host.transport(id)) === "ws";
         await this.ensureLoaded(rt);
       } else void host.kill(id);
     }
+    // The Live marker follows panes attaching and detaching.
+    codexLive.onChange(() => {
+      for (const rt of this.threads.values()) if (rt.meta.harness === "codex" && rt.meta.linked) rt.emit({ t: "meta" });
+    });
     this.listChanged();
   }
 
@@ -259,6 +312,12 @@ class Engine {
   async refreshFromTranscript(rt: Runtime): Promise<boolean> {
     const m = rt.meta;
     if (!m.linked || !m.sessionId || rt.busy) return false;
+    // Live sync: the pane's turns already streamed in.
+    if (this.follows.has(m.id)) {
+      this.kick(rt);
+      return false;
+    }
+    if (this.isLive(rt)) return false;
     const raw = await host.readTranscript(m.harness, m.sessionId);
     if (!raw) return false;
     const imp = importTranscript(m.harness, raw);
@@ -404,13 +463,26 @@ class Engine {
     if (alive) rt.run = rt.busy ? "running" : "ready";
     else {
       rt.run = "sleeping";
-      if (rt.busy && rt.meta.pendingInTerminal) {
+      if (rt.busy && this.follows.has(rt.meta.id)) {
+        // The pane is mid-turn: its transcript keeps streaming in.
+        rt.a.paneTurn = true;
+        rt.a.paneOrigin = true;
+        rt.meta.pendingInTerminal = false;
+      } else if (rt.busy && rt.meta.pendingInTerminal) {
         // The agent in the terminal pane is answering this turn.
         rt.meta.activity = "Replying in the terminal";
         this.watchTerminal(rt);
       } else {
         rt.meta.pendingInTerminal = false;
-        if (rt.busy || rt.approvals.length) this.processGone(rt, Date.now(), true);
+        if (rt.busy || rt.approvals.length) {
+          // Closing what the journal left open is history too: no turn hooks.
+          rt.replaying = true;
+          try {
+            this.processGone(rt, Date.now(), true);
+          } finally {
+            rt.replaying = false;
+          }
+        }
         rt.settle();
         rt.busy = false;
       }
@@ -462,6 +534,8 @@ class Engine {
     rt.meta.activity = "Thinking";
     rt.meta.lastOutcome = null;
     rt.emit({ t: "status" });
+    // A replayed turn is history, not something the agent is doing now.
+    if (!rt.replaying) this.hooks.onTurnStart?.(rt);
   }
 
   private io(rt: Runtime): IO {
@@ -478,6 +552,10 @@ class Engine {
         },
         endTurn(t) {
           self.endTurn(rt, t);
+        },
+        externalTurn(at) {
+          clearTimeout(self.sleepTimers.get(rt.meta.id));
+          self.beginTurn(rt, at);
         },
         notice(tone, text) {
           self.notice(rt, tone, text);
@@ -545,17 +623,28 @@ class Engine {
     rt.emit({ t: "meta" });
     if (rt.replaying) return;
     this.hooks.onTurnEnd?.(rt);
+    const fromPane = !!rt.a.paneOrigin;
+    rt.a.paneTurn = false;
+    rt.a.paneOrigin = false;
+    rt.a.awaitingPrompt = false;
+    if (rt.a.followAfterTurn) {
+      rt.a.followAfterTurn = false;
+      void this.follow(rt);
+    }
 
     const next = this.deferred.get(rt.meta.id)?.shift();
     if (next) {
       void this.dispatch(rt, next);
       return;
     }
-    if (rt.meta.id !== this.visibleId) {
+    // Typed in the pane: the user was there to see it end.
+    if (rt.meta.id !== this.visibleId && !fromPane) {
       rt.meta.unread = true;
       this.hooks.onAttention?.(rt, t.outcome === "error" ? "error" : "done");
     }
-    if (rt.a.restartAfterTurn) {
+    // Live with a pane, the pane's Claude Code carries the conversation on:
+    // a background agent kept around would answer from an old state next time.
+    if (rt.a.restartAfterTurn || (this.follows.has(rt.meta.id) && rt.meta.harness === "claude")) {
       rt.a.restartAfterTurn = false;
       void this.sleep(rt);
     } else this.armSleep(rt);
@@ -564,6 +653,9 @@ class Engine {
 
   private armSleep(rt: Runtime): void {
     clearTimeout(this.sleepTimers.get(rt.meta.id));
+    // A connection to the shared Codex server costs nothing idle, and while a
+    // pane shows the conversation it is what keeps the thread in step.
+    if (this.isLive(rt)) return;
     this.sleepTimers.set(
       rt.meta.id,
       window.setTimeout(() => {
@@ -647,7 +739,16 @@ class Engine {
       }
       const args = adapter.args(rt);
       rt.stderr = [];
-      await host.spawn(rt.meta.id, adapter.cli, args, rt.meta.cwd, adapter.journalSkip);
+      // Codex: the shared app-server when it can be had (live sync with
+      // terminal panes), a process of the thread's own otherwise.
+      rt.a.ws = false;
+      if (adapter.cli === "codex" && (await codexLive.server())) {
+        rt.a.ws = await host.connect(rt.meta.id, adapter.journalSkip).then(
+          () => true,
+          (e) => (console.warn("threads: shared Codex server unavailable, using a process", e), false)
+        );
+      }
+      if (!rt.a.ws) await host.spawn(rt.meta.id, adapter.cli, args, rt.meta.cwd, adapter.journalSkip);
       rt.run = "ready";
       this.saveSoon();
       adapter.started(rt, this.io(rt));
@@ -666,6 +767,14 @@ class Engine {
     if (!text && !images.length && !files.length) return;
     const at = Date.now();
     const id = uid("u");
+    // The live pane is mid-turn and the transcript hasn't shown it yet: the
+    // thread is busy with it from now on, so this message waits its turn.
+    if (!rt.busy && this.follows.has(rt.meta.id) && this.paneLink?.attached(rt) && this.paneLink.working(rt)) {
+      rt.a.paneTurn = true;
+      rt.a.paneOrigin = true;
+      rt.a.awaitingPrompt = true;
+      this.beginTurn(rt, at);
+    }
     const queued = rt.busy;
     rt.add({ id, kind: "user", parent: null, at, text, images: thumbs, files: files.length ? files : undefined, queued } as UserItem);
     void host.append(rt.meta.id, { type: "prompt", id, text, images: images.length, ...(files.length ? { files } : {}) });
@@ -691,7 +800,8 @@ class Engine {
       rt.emit({ t: "status" });
       return;
     }
-    await this.refreshTools(rt);
+    rt.a.paneTurn = this.viaPane(rt, job);
+    if (!rt.a.paneTurn) await this.refreshTools(rt);
     this.beginTurn(rt, at);
     await this.run(rt, job);
   }
@@ -705,12 +815,40 @@ class Engine {
       rt.emit({ t: "reset" });
     }
     void host.append(rt.meta.id, { type: "dispatch", id: job.itemId });
-    await this.refreshTools(rt);
+    rt.a.paneTurn = this.viaPane(rt, job);
+    if (!rt.a.paneTurn) await this.refreshTools(rt);
     this.beginTurn(rt, Date.now());
     await this.run(rt, job);
   }
 
+  /** Whether a message goes to the live pane (typed into its Claude Code)
+   *  rather than to the thread's own agent. Images can't be typed. */
+  private viaPane(rt: Runtime, job: Deferred): boolean {
+    return !job.images.length && this.follows.has(rt.meta.id) && !!this.paneLink?.attached(rt);
+  }
+
   private async run(rt: Runtime, job: Deferred): Promise<void> {
+    if (rt.a.paneTurn) {
+      const f = this.follows.get(rt.meta.id);
+      const link = this.paneLink;
+      const typed =
+        !!f &&
+        !!link &&
+        (await link.ready(rt, 4000)) &&
+        this.follows.get(rt.meta.id) === f &&
+        (await link.type(rt, job.text, () => f.typed.push(job.itemId)));
+      if (typed) {
+        this.kick(rt);
+        return;
+      }
+      // The pane isn't free (a draft, a dialog, it quit): the thread's own
+      // agent answers, and the pane catches up afterwards.
+      rt.a.paneTurn = false;
+      if (f) f.typed = f.typed.filter((id) => id !== job.itemId);
+      console.info("[live-pane] couldn't type into the pane; answering in the background");
+      this.hooks.onTurnStart?.(rt);
+      await this.refreshTools(rt);
+    }
     try {
       await this.ensureProcess(rt);
       this.adapter(rt).prompt(rt, this.io(rt), job.text, job.images);
@@ -735,6 +873,19 @@ class Engine {
 
   interrupt(rt: Runtime): void {
     if (!rt.busy) return;
+    if (rt.a.paneTurn && this.paneLink) {
+      // The pane is running the turn: stop it there, like Esc would.
+      this.deferred.delete(rt.meta.id);
+      const at = Date.now();
+      rt.a.interruptAt = at;
+      this.paneLink.interrupt(rt);
+      const id = rt.meta.id;
+      window.setTimeout(() => {
+        const cur = this.threads.get(id);
+        if (cur?.busy && cur.a.interruptAt === at && cur.a.paneTurn) this.endFollowedTurn(cur, true);
+      }, 6000);
+      return;
+    }
     if (rt.run === "sleeping") {
       rt.busy = false;
       rt.emit({ t: "status" });
@@ -893,6 +1044,230 @@ class Engine {
 
   /** Stops the headless process so the same conversation can continue in a
    *  terminal pane (`claude --resume` / `codex resume`). */
+  /** Live Codex sync: attached to the shared server while a terminal
+   *  pane shows the same conversation through it, so both see every turn. */
+  isLive(rt: Runtime): boolean {
+    if (rt.meta.harness === "claude") return this.follows.has(rt.meta.id) && !!this.paneLink?.attached(rt);
+    return rt.meta.harness === "codex" && !!rt.a.ws && rt.run !== "sleeping" && !!codexLive.paneOf(rt.meta.sessionId);
+  }
+
+  /** What the live pane is waiting on the user for, if anything. */
+  paneAsk(rt: Runtime): { title: string; detail: string | null } | null {
+    return this.isLive(rt) ? this.paneLink?.asking(rt) ?? null : null;
+  }
+
+  following(rt: Runtime): boolean {
+    return this.follows.has(rt.meta.id);
+  }
+
+  // ------------------------------------------------------------ live pane (Claude)
+
+  /** Starts following the transcript of the pane sharing this thread's
+   *  conversation: catches up with everything said there first, then streams
+   *  each line in as the pane writes it. */
+  async follow(rt: Runtime): Promise<void> {
+    const id = rt.meta.id;
+    const sid = rt.meta.sessionId;
+    if (rt.meta.harness !== "claude" || !sid) return;
+    const cur = this.follows.get(id);
+    if (cur?.sid === sid) {
+      this.kick(rt);
+      return;
+    }
+    if (cur) this.unfollow(rt);
+    if (this.followStarting.has(id)) return;
+    this.followStarting.add(id);
+    try {
+      await this.init();
+      await this.ensureLoaded(rt);
+      // The thread's own agent is answering right now: once it's done.
+      if (rt.busy && !rt.a.paneTurn) {
+        rt.a.followAfterTurn = true;
+        return;
+      }
+      // One writer at a time: the pane's agent takes over the conversation.
+      if (rt.run !== "sleeping") await this.sleep(rt);
+      const snap = await host.tailTranscript(sid, 0).catch(() => null);
+      if (!snap?.found || rt.meta.sessionId !== sid || !this.threads.has(id)) return;
+      const reader = new ClaudeTranscriptReader();
+      for (const r of transcriptRecords(snap.text)) reader.feed(r);
+      const f: Follow = { sid, end: snap.end, reader, timer: 0, ticking: false, typed: [], lastLineAt: Date.now() };
+      this.follows.set(id, f);
+      if (!rt.meta.linked || !rt.meta.resumable) {
+        rt.meta.linked = true;
+        rt.meta.resumable = true;
+      }
+      await this.catchUp(rt, snap.text);
+      this.schedule(rt, f);
+      rt.emit({ t: "meta" });
+      rt.emit({ t: "status" });
+      this.saveSoon();
+      console.info(`[live-pane] following ${sid.slice(0, 8)} for ${id}`);
+    } finally {
+      this.followStarting.delete(id);
+    }
+  }
+
+  /** Stops following (the pane closed or moved to another conversation). */
+  unfollow(rt: Runtime): void {
+    const f = this.follows.get(rt.meta.id);
+    if (!f) return;
+    clearTimeout(f.timer);
+    this.follows.delete(rt.meta.id);
+    // A pane turn still open here ends with the pane.
+    if (rt.busy && rt.a.paneTurn) this.endFollowedTurn(rt, true, f);
+    rt.emit({ t: "meta" });
+    rt.emit({ t: "status" });
+    console.info(`[live-pane] stopped following ${f.sid.slice(0, 8)}`);
+  }
+
+  /** Reads the transcript now instead of at the next tick. */
+  kick(rt: Runtime): void {
+    const f = this.follows.get(rt.meta.id);
+    if (!f) return;
+    clearTimeout(f.timer);
+    void this.tick(rt, f);
+  }
+
+  /** Rebuilds the thread from the transcript when the pane said more than the
+   *  thread knows (or is mid-turn). */
+  private async catchUp(rt: Runtime, raw: string): Promise<void> {
+    const imp = importTranscript("claude", raw);
+    if (!imp.journal) return;
+    const kinds = rt.order.map((i) => rt.items.get(i)?.kind);
+    const known = kinds.filter((k) => k === "user").length;
+    const lastUser = kinds.lastIndexOf("user");
+    const unanswered = lastUser >= 0 && !kinds.slice(lastUser + 1).some((k) => k === "text" || k === "tool" || k === "thinking");
+    if (imp.prompts < known || (imp.prompts === known && !unanswered && !imp.pending)) return;
+    const extra = imp.prompts - known;
+    await this.loadImported(rt, imp, extra > 0 && known > 0 ? `Caught up with ${extra} message${extra === 1 ? "" : "s"} from the terminal.` : null);
+    rt.meta.updatedAt = Math.max(rt.meta.updatedAt, imp.lastAt ?? 0);
+  }
+
+  private schedule(rt: Runtime, f: Follow): void {
+    clearTimeout(f.timer);
+    if (this.follows.get(rt.meta.id) !== f) return;
+    // Quick while a turn runs, relaxed at rest: one metadata call per tick.
+    f.timer = window.setTimeout(() => void this.tick(rt, f), rt.busy || this.paneLink?.working(rt) ? 100 : 300);
+  }
+
+  private async tick(rt: Runtime, f: Follow): Promise<void> {
+    if (f.ticking || this.follows.get(rt.meta.id) !== f) return;
+    f.ticking = true;
+    try {
+      const r = await host.tailTranscript(f.sid, f.end);
+      if (this.follows.get(rt.meta.id) !== f) return;
+      if (r.reset) {
+        // The file was replaced: start over from the top.
+        this.unfollow(rt);
+        void this.follow(rt);
+        return;
+      }
+      if (r.text) {
+        f.end = r.end;
+        f.lastLineAt = Date.now();
+        const recs: JournalRecord[] = [];
+        for (const x of transcriptRecords(r.text)) {
+          // The thread's own (background) agent: already in the journal.
+          if (x?.entrypoint === "sdk-cli") continue;
+          recs.push(...f.reader.feed(x));
+        }
+        this.applyFollowed(rt, f, recs);
+      } else if (rt.busy && rt.a.paneTurn) {
+        // No end-of-turn line (an older CLI, hooks off, a local slash
+        // command): a pane at rest with nothing written for a while is done.
+        const quiet = Date.now() - Math.max(f.lastLineAt, rt.turnStart);
+        if (quiet > 1500 && !this.paneLink?.working(rt) && (f.reader.answered || !f.reader.open || quiet > 4000)) this.endFollowedTurn(rt, false, f);
+      }
+    } catch (e) {
+      console.warn("[live-pane] transcript read failed", e);
+    } finally {
+      f.ticking = false;
+      this.schedule(rt, f);
+    }
+  }
+
+  /** Ends a turn the pane was running, as the transcript would have. */
+  private endFollowedTurn(rt: Runtime, interrupted: boolean, f = this.follows.get(rt.meta.id)): void {
+    if (f) {
+      f.typed = [];
+      const recs = f.reader.close(interrupted);
+      if (recs.length) {
+        this.applyFollowed(rt, f, recs);
+        if (!rt.busy) return;
+      }
+    }
+    if (rt.busy)
+      this.endTurn(rt, { ms: Date.now() - rt.turnStart, tokensIn: 0, tokensOut: 0, cost: null, outcome: interrupted ? "interrupted" : "done" });
+  }
+
+  /** Shows and journals records converted from the pane's transcript. */
+  private applyFollowed(rt: Runtime, f: Follow, recs: JournalRecord[]): void {
+    const lines: string[] = [];
+    const adapter = this.adapter(rt);
+    const io = this.io(rt);
+    for (const rec of recs) {
+      rt.a.clock = rec.t;
+      if (rec.u?.type === "prompt") {
+        // Sent from the thread: already on screen and journaled.
+        if (f.typed.length) {
+          f.typed.shift();
+          continue;
+        }
+        // The pane's turn the thread already shows as running.
+        const awaited = rt.busy && rt.a.awaitingPrompt;
+        rt.a.awaitingPrompt = false;
+        if (rt.busy && !awaited) this.endTurn(rt, { ms: Date.now() - rt.turnStart, tokensIn: 0, tokensOut: 0, cost: null, outcome: "done" });
+        rt.add({ id: rec.u.id, kind: "user", parent: null, at: rec.t, text: rec.u.text ?? "", images: [] } as UserItem);
+        lines.push(journalLine(rec));
+        rt.a.paneTurn = true;
+        rt.a.paneOrigin = true;
+        rt.meta.archived = false;
+        if (!rt.meta.titleLocked && PLACEHOLDER_TITLES.has(rt.meta.title) && rec.u.text && !String(rec.u.text).startsWith("/")) {
+          rt.meta.title = deriveTitle(rec.u.text);
+          void this.aiTitle(rt, false);
+        }
+        if (!awaited) this.beginTurn(rt, Date.now());
+        continue;
+      }
+      if (!rec.o) continue;
+      // A late end marker for a turn that was already closed here.
+      if (rec.o.type === "result" && !rt.busy) continue;
+      if (rec.o.type === "result") this.paneLink?.turnEnded(rt, rec.o.subtype === "error_during_execution");
+      lines.push(journalLine(rec));
+      try {
+        adapter.ingest(rt, io, rec.o, rec.t);
+      } catch (e) {
+        console.error("threads: couldn't show a pane message", e, rec.o);
+      }
+    }
+    if (lines.length) {
+      void host.appendRaw(rt.meta.id, lines.join("\n"));
+      rt.meta.updatedAt = Date.now();
+      rt.emit({ t: "meta" });
+      this.saveSoon();
+    }
+  }
+
+  /** A pane now shows this Codex conversation through the shared server:
+   *  attach the thread too, so the pane's turns stream in as they happen. A
+   *  thread that could only get a process of its own goes back to sleep (the
+   *  restart sync covers it). */
+  async goLive(sessionId: string): Promise<void> {
+    await this.init();
+    const rt = this.list().find((r) => r.meta.harness === "codex" && r.meta.sessionId === sessionId);
+    if (!rt?.meta.resumable) return;
+    await this.ensureLoaded(rt);
+    try {
+      await this.ensureProcess(rt);
+    } catch (e) {
+      console.warn("threads: couldn't attach to the shared Codex server", e);
+    }
+    if (rt.run !== "sleeping" && !rt.a.ws && !rt.busy) await this.sleep(rt);
+    else clearTimeout(this.sleepTimers.get(rt.meta.id));
+    rt.emit({ t: "meta" });
+  }
+
   async handoff(rt: Runtime): Promise<{ agent: string; sessionId: string; cwd: string } | null> {
     if (!rt.meta.sessionId || !rt.meta.resumable) return null;
     if (rt.busy) this.interrupt(rt);

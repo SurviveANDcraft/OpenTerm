@@ -3,7 +3,7 @@
  *  Items stream as item/started, deltas, item/completed; approvals arrive as
  *  server requests answered with `{decision}`. */
 import type { Adapter, IO, PromptImage } from "./adapter";
-import { setModelList, type ModelChoice, type PermissionMode, type TextItem, type ThinkingItem, type ToolItem } from "./model";
+import { setModelList, type ModelChoice, type PermissionMode, type TextItem, type ThinkingItem, type ToolItem, type UserItem } from "./model";
 import { diffCounts, type Runtime } from "./runtime";
 import { activityOf } from "./tools";
 
@@ -16,8 +16,35 @@ const POLICY: Record<PermissionMode, { approvalPolicy: string; sandbox: string }
   auto: { approvalPolicy: "never", sandbox: "danger-full-access" },
 };
 
+/** The thread's mode for the conversation's live settings (turn/start
+ *  overrides take a full sandbox policy, not the mode name). */
+function sandboxPolicy(sandbox: string): Record<string, unknown> {
+  if (sandbox === "danger-full-access") return { type: "dangerFullAccess" };
+  if (sandbox === "read-only") return { type: "readOnly", networkAccess: false };
+  return { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+}
+
+const SANDBOX_MODE: Record<string, string> = { readOnly: "read-only", workspaceWrite: "workspace-write", dangerFullAccess: "danger-full-access" };
+
+/** Our mode for the settings a conversation is actually running with, when
+ *  they match one. */
+function modeOf(approvalPolicy: unknown, sandbox: any): PermissionMode | null {
+  const sb = SANDBOX_MODE[sandbox?.type ?? ""] ?? null;
+  for (const [mode, p] of Object.entries(POLICY) as [PermissionMode, (typeof POLICY)[PermissionMode]][])
+    if (p.approvalPolicy === approvalPolicy && p.sandbox === sb) return mode;
+  return null;
+}
+
 interface CodexState {
   next: number;
+  /** A turn a terminal pane started on the shared server is running. */
+  external: boolean;
+  /** The thread's mode differs from the conversation's live settings: send
+   *  it with the next turn (shared server only). */
+  policyDirty: boolean;
+  /** The mode last agreed with the shared server; a different one now means
+   *  the user picked it since (and it wins over the conversation's). */
+  syncedMode?: PermissionMode;
   pending: Map<number, (result: any, error: any) => void>;
   threadReady: boolean;
   outbox: (() => void)[];
@@ -33,6 +60,8 @@ function st(rt: Runtime): CodexState {
   if (!rt.a.codex)
     rt.a.codex = {
       next: 1,
+      external: false,
+      policyDirty: false,
       pending: new Map(),
       threadReady: false,
       outbox: [],
@@ -265,6 +294,15 @@ export const codex: Adapter = {
       const params: Record<string, unknown> = { threadId: rt.meta.sessionId, input };
       if (rt.meta.model) params.model = rt.meta.model;
       if (rt.meta.effort) params.effort = rt.meta.effort;
+      const s = st(rt);
+      if (s.policyDirty) {
+        // Shared server: applies to this and later turns, the pane's too.
+        const p = POLICY[rt.meta.mode];
+        params.approvalPolicy = p.approvalPolicy;
+        params.sandboxPolicy = sandboxPolicy(p.sandbox);
+        s.policyDirty = false;
+        s.syncedMode = rt.meta.mode;
+      }
       request(rt, io, "turn/start", params, (_r, err) => {
         if (err) io.endTurn({ ms: 0, tokensIn: 0, tokensOut: 0, cost: null, outcome: "error", error: err.message ?? "Codex refused the message" });
       });
@@ -278,7 +316,13 @@ export const codex: Adapter = {
     request(rt, io, "turn/interrupt", { threadId: rt.meta.sessionId, turnId: s.turnId });
   },
 
-  setMode() {
+  setMode(rt) {
+    // On the shared server a restart wouldn't help (a conversation a pane
+    // has open ignores resume settings); the next turn carries the mode.
+    if (rt.a.ws) {
+      st(rt).policyDirty = true;
+      return "live";
+    }
     return "restart";
   },
 
@@ -315,13 +359,24 @@ export const codex: Adapter = {
         s.turnId = p.turn?.id ?? null;
         s.turnUsageIn = 0;
         s.turnUsageOut = 0;
+        // Not ours: a terminal pane on the shared server started it (we
+        // always begin our own turns before asking for them).
+        s.external = !rt.busy;
+        if (s.external) io.externalTurn(at);
         return;
       case "item/started":
         if (p.item?.type !== "userMessage") mapItem(rt, p.item, at, false);
+        else if (s.external) addExternalPrompt(rt, p.item, at);
         return;
       case "item/completed":
         if (p.item?.type !== "userMessage") mapItem(rt, p.item, at, true);
+        else if (s.external) addExternalPrompt(rt, p.item, at);
         rt.meta.resumable = true;
+        return;
+      case "serverRequest/resolved":
+        // Every client of the shared server is asked; the first answer wins
+        // (here or in the pane) and the others are told to drop theirs.
+        if (p.requestId !== undefined) rt.dropApproval(String(p.requestId));
         return;
       case "item/agentMessage/delta":
       case "item/plan/delta": {
@@ -384,6 +439,7 @@ export const codex: Adapter = {
         const interrupted = s.interrupting || turn.status === "interrupted";
         s.interrupting = false;
         s.turnId = null;
+        s.external = false;
         s.totalIn += s.turnUsageIn;
         s.totalOut += s.turnUsageOut;
         io.endTurn({
@@ -403,6 +459,18 @@ export const codex: Adapter = {
   },
 };
 
+/** The prompt of a turn typed in a terminal pane on the shared server. */
+function addExternalPrompt(rt: Runtime, item: any, at: number): void {
+  const id = `u_${String(item?.id ?? "")}`;
+  if (!item?.id || rt.items.has(id)) return;
+  const text = (item.content ?? [])
+    .filter((c: any) => c?.type === "text")
+    .map((c: any) => String(c.text ?? ""))
+    .join("\n");
+  const images = (item.content ?? []).filter((c: any) => c?.type === "image" && typeof c.url === "string").map((c: any) => c.url as string);
+  rt.add({ id, kind: "user", parent: null, at, text, images, queued: false } as UserItem);
+}
+
 function afterThread(rt: Runtime, io: IO, res: any, err: any): void {
   const s = st(rt);
   if (err || !res?.thread?.id) {
@@ -412,6 +480,20 @@ function afterThread(rt: Runtime, io: IO, res: any, err: any): void {
   }
   rt.meta.sessionId = res.thread.id;
   if (res.model) rt.liveModel = res.model;
+  if (rt.a.ws && io.live && res.approvalPolicy !== undefined) {
+    // A conversation a pane already has open on the shared server keeps its
+    // settings (resume overrides are ignored then). Show the mode it really
+    // runs with, unless the user picked one here since; one we can't name,
+    // or the user's pick, goes out with the next turn.
+    const live = modeOf(res.approvalPolicy, res.sandbox);
+    const want = POLICY[rt.meta.mode];
+    const same = want.approvalPolicy === res.approvalPolicy && want.sandbox === SANDBOX_MODE[res.sandbox?.type ?? ""];
+    if (!same) {
+      if (live && (s.syncedMode === undefined || s.syncedMode === rt.meta.mode)) rt.meta.mode = live;
+      else s.policyDirty = true;
+    }
+    s.syncedMode = rt.meta.mode;
+  }
   rt.emit({ t: "meta" });
   s.threadReady = true;
   const queued = s.outbox.splice(0);
