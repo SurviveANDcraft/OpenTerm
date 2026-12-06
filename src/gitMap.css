@@ -26,7 +26,8 @@
   height: calc(100vh - 48px);
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -136,7 +137,8 @@
   color: var(--text);
   background: var(--bg-pane);
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   outline: none;
 }
 .gitmap-search:focus {
@@ -549,7 +551,8 @@
   font-size: 11px;
   color: var(--accent-text);
   background: var(--accent-dim);
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 2px 5px;
   cursor: pointer;
   flex: 0 0 auto;
@@ -748,7 +751,8 @@
   color: var(--accent-text);
   background: var(--accent-dim);
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 1px 5px;
   margin-right: 4px;
   cursor: pointer;

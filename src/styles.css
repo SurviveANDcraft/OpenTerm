@@ -21,10 +21,13 @@
   --danger: #eb8c8c;
 
   /* structure */
-  --radius-sm: 5px;
-  --radius: 7px;
-  --radius-lg: 12px;
-  --pane-radius: 10px;
+  --radius-sm: 7px;
+  --radius: 10px;
+  --radius-lg: 17px;
+  --pane-radius: 14px;
+  /* G2-continuous ("squircle") corners. 1 = plain circular arc, 2 = full
+     squircle; radii above are sized for this curve. */
+  --corner-shape: superellipse(1.6);
   /* Title-bar height, shared with the popovers that hang off its bottom edge
      and with --fold-size (a folded pane is exactly its own title bar). */
   --pane-bar-h: 32px;
@@ -151,7 +154,8 @@ kbd {
   );
   border: 1px solid var(--border);
   border-bottom-color: color-mix(in srgb, var(--border) 60%, black);
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 1.5px 6px;
   white-space: nowrap;
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.18);
@@ -220,6 +224,7 @@ textarea:focus {
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
   border-radius: var(--pane-radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-1);
   overflow: hidden;
   transition: margin-left 160ms var(--ease-out);
@@ -303,6 +308,7 @@ body.resizing-sidebar .sidebar {
   flex: none;
   padding: 6px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
 }
 
@@ -350,6 +356,7 @@ body.resizing-sidebar .sidebar {
   background: var(--elev-1);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 /* One highlight that slides between the two tabs, so a keyboard switch reads
@@ -362,6 +369,7 @@ body.resizing-sidebar .sidebar {
   left: 2px;
   width: calc(50% - 2px);
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--elev-3);
   box-shadow: var(--shadow-1);
   transition: transform 200ms var(--ease-out);
@@ -376,6 +384,7 @@ body.resizing-sidebar .sidebar {
   flex: 1;
   padding: 5px 0;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   font-weight: 500;
   color: var(--text-faint);
@@ -472,6 +481,7 @@ body.resizing-sidebar .sidebar {
   background: var(--elev-1);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 10px;
   outline: none;
 }
@@ -496,6 +506,7 @@ body.resizing-sidebar .sidebar {
   height: 26px;
   padding-right: 8px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   cursor: pointer;
   color: var(--text-dim);
   transition: background var(--t-fast);
@@ -592,6 +603,7 @@ body.resizing-sidebar .sidebar {
   white-space: nowrap;
   border: 1px dashed color-mix(in srgb, var(--text-faint) 55%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-weight: 500;
   color: var(--text-dim);
 }
@@ -624,6 +636,7 @@ body.resizing-sidebar .sidebar {
   padding: 8px 10px;
   margin-bottom: 2px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid transparent;
   cursor: pointer;
   transition: background var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
@@ -686,7 +699,8 @@ body.resizing-sidebar .sidebar {
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
   background: color-mix(in srgb, var(--bg-pane) 72%, transparent);
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 1px 6px;
 }
 
@@ -820,7 +834,8 @@ body.resizing-sidebar .sidebar {
   min-width: 176px;
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px;
   box-shadow: var(--shadow-pop);
   animation: menu-in 120ms var(--ease-out);
@@ -859,6 +874,7 @@ body.resizing-sidebar .sidebar {
   color: var(--text-dim);
   padding: 7px 10px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .session-menu-item:hover {
@@ -878,7 +894,8 @@ body.resizing-sidebar .sidebar {
   min-width: 176px;
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px;
   box-shadow: var(--shadow-pop);
   animation: menu-in 120ms var(--ease-out);
@@ -896,6 +913,7 @@ body.resizing-sidebar .sidebar {
   color: var(--text-dim);
   padding: 7px 10px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .context-menu-item:hover {
@@ -942,6 +960,7 @@ body.resizing-sidebar .sidebar {
   width: 100%;
   padding: 7px 10px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
 }
 
@@ -994,7 +1013,8 @@ body.resizing-sidebar .sidebar {
   flex-direction: column;
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   animation: panel-in 180ms var(--ease-spring);
@@ -1042,7 +1062,8 @@ body.resizing-sidebar .sidebar {
 
 .inbox-text-btn {
   padding: 4px 7px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 11.5px;
   font-weight: 500;
   color: var(--text-faint);
@@ -1323,7 +1344,8 @@ body.resizing-sidebar .sidebar {
   min-width: 0;
   font-size: 10.5px;
   padding: 3px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--border);
   background: var(--bg-app);
   color: var(--text);
@@ -1333,7 +1355,8 @@ body.resizing-sidebar .sidebar {
   flex: none;
   font-size: 10.5px;
   padding: 4px 9px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--accent);
   background: var(--accent);
   color: var(--on-accent);
@@ -1410,6 +1433,7 @@ body.resizing-sidebar .sidebar {
   min-height: 0;
   overflow: hidden;
   border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .session-view.active {
@@ -1515,6 +1539,7 @@ body.resizing-y .pane {
   background: var(--bg-pane);
   border: 1px solid var(--hairline);
   border-radius: var(--pane-radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   /* Lifted off the app background rather than drawn flat on it — a pane reads
      as a window you could pick up. Kept shallow so a grid of them doesn't turn
@@ -1741,6 +1766,7 @@ body.resizing-y .pane {
   width: 22px;
   height: 20px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -1881,7 +1907,8 @@ body.resizing-y .pane {
   padding: 0 5px;
   margin-right: 6px;
   border: 1px solid var(--hairline);
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   font-size: 9.5px;
   font-weight: 600;
@@ -1915,6 +1942,7 @@ body.resizing-y .pane {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   font-family: var(--ui-font);
   opacity: 0;
@@ -1962,6 +1990,7 @@ body.resizing-y .pane {
   background: var(--bg-pane);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   cursor: text;
   transition:
     border-color var(--t-fast),
@@ -2016,6 +2045,7 @@ body.resizing-y .pane {
   min-height: 28px;
   padding: 0 4px 0 8px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   counter-increment: queued;
 }
 
@@ -2056,6 +2086,7 @@ body.resizing-y .pane {
   background: none;
   border: 0;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   opacity: 0;
   transition:
     opacity var(--t-fast),
@@ -2208,6 +2239,7 @@ body.resizing-y .pane {
   overflow: hidden;
   pointer-events: none;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .fold-gap.active {
@@ -2357,6 +2389,7 @@ body.dragging-pane .fold-gap-cta {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 7px 11px;
   outline: none;
   box-shadow: var(--shadow-2);
@@ -2430,6 +2463,7 @@ body.dragging-pane .drop-overlay {
   inset: 0;
   background: transparent;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   pointer-events: none;
   transition: all 90ms var(--ease-out);
 }
@@ -2476,6 +2510,7 @@ body.dragging-pane .drop-overlay {
   background: var(--bg-raised);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 11px;
   box-shadow: var(--shadow-2);
   will-change: transform;
@@ -2537,6 +2572,7 @@ body.dragging-file .drop-overlay {
   background: var(--bg-raised);
   border: 1px solid var(--accent);
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 11px;
   box-shadow: var(--shadow-2);
   will-change: transform;
@@ -2572,7 +2608,8 @@ body.dragging-file {
   gap: 9px;
   max-width: 340px;
   padding: 6px 12px 6px 7px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text);
   background: color-mix(in srgb, var(--bg-raised) 88%, transparent);
   backdrop-filter: blur(10px) saturate(1.2);
@@ -2590,7 +2627,8 @@ body.dragging-file {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--accent);
   background: var(--accent-dim);
 }
@@ -2660,7 +2698,7 @@ body.dragging-file {
   inset: 0;
   z-index: 30;
   pointer-events: none;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   box-shadow: inset 0 0 0 1.5px var(--accent);
   background: radial-gradient(
     circle at 50% 50%,
@@ -2709,6 +2747,7 @@ body.ext-dragging .views::after {
   z-index: 15;
   pointer-events: none;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: inset 0 0 0 1.5px var(--accent), inset 0 0 60px rgba(232, 180, 90, 0.1);
   animation: ext-glow 1.6s ease-in-out infinite;
 }
@@ -2749,6 +2788,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   color: var(--on-accent);
   background: var(--accent);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 11px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
   white-space: nowrap;
@@ -2816,7 +2856,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   overflow-y: auto;
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 24px 28px;
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -2858,6 +2899,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 8px 12px;
   outline: none;
 }
@@ -2885,6 +2927,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   width: fit-content;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-app);
   outline: none;
 }
@@ -2940,6 +2983,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 7px 10px;
   outline: none;
 }
@@ -2960,6 +3004,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-pane);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px;
   overflow: hidden;
 }
@@ -2980,6 +3025,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 12px;
   transition: all 120ms ease-out;
 }
@@ -3010,6 +3056,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 7px 10px;
   outline: none;
   margin-left: 124px;
@@ -3038,6 +3085,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   color: var(--on-accent);
   background: var(--accent);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 8px 20px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), var(--shadow-1);
 }
@@ -3073,7 +3121,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   width: min(420px, calc(100vw - 64px));
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 22px 24px;
   box-shadow: var(--shadow-pop);
   display: flex;
@@ -3110,6 +3159,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 7px 16px;
 }
 
@@ -3134,6 +3184,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   color: #fff;
   background: var(--danger);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 7px 16px;
 }
 
@@ -3165,6 +3216,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   padding: 10px 12px;
   font-size: 12.5px;
@@ -3353,6 +3405,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   backdrop-filter: blur(8px);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-2);
 }
 
@@ -3362,6 +3415,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   gap: 14px;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: background 120ms ease-out;
 }
 
@@ -3787,7 +3841,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
     linear-gradient(color-mix(in srgb, var(--text) 2.5%, transparent), transparent 80px),
     var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 16px;
+  border-radius: 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--text) 5%, transparent),
     0 1px 2px rgba(0, 0, 0, 0.22),
@@ -3935,6 +3990,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 10px;
   outline: none;
   width: 260px;
@@ -4090,6 +4146,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .segmented button {
@@ -4099,6 +4156,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: transparent;
   border: none;
   border-radius: calc(var(--radius) - 2px);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: background 120ms ease-out, color 120ms ease-out;
 }
 
@@ -4123,6 +4181,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--pv-bg);
   border: 1px solid var(--pv-border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: padding 80ms ease-out;
 }
 
@@ -4170,6 +4229,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .path-copy .state-path {
@@ -4216,6 +4276,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   max-width: 280px;
   padding: 7px 10px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--border);
   background: var(--bg-raised);
   color: var(--text);
@@ -4252,7 +4313,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   padding: 8px 8px 8px 16px;
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop, 0 12px 32px rgba(0, 0, 0, 0.35));
   opacity: 0;
   pointer-events: none;
@@ -4315,6 +4377,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   margin: 0 -8px;
   cursor: pointer;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .notif-kind-row:hover {
@@ -4371,7 +4434,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 3px 8px;
   min-width: 88px;
   transition: border-color 120ms ease-out;
@@ -4451,6 +4515,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--hairline);
   border-radius: var(--pane-radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 6px 18px rgba(0, 0, 0, 0.12);
   overflow: hidden;
   z-index: 20;
@@ -4546,6 +4611,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 4px 12px;
   transition: all 120ms ease-out;
 }
@@ -4628,6 +4694,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: border-color 120ms ease-out, transform 100ms ease-out;
   text-align: left;
 }
@@ -4675,6 +4742,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   font-size: 12.5px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 12px;
   background: var(--bg-raised);
   color: var(--text-dim);
@@ -4694,6 +4762,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--danger);
   border: 1px solid var(--danger);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 12px;
 }
 
@@ -4751,7 +4820,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   overflow-y: auto;
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 22px 26px;
   box-shadow: var(--shadow-pop);
   animation: modal-in 200ms var(--ease-out);
@@ -4806,7 +4876,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: color-mix(in srgb, var(--text) 14%, transparent);
   border: 3px solid transparent;
   background-clip: content-box;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -4842,7 +4913,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   padding: 10px 12px;
   background: var(--bg);
   border: 1px solid var(--border-soft);
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   font-size: 12px;
   line-height: 1.5;
@@ -4925,6 +4997,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 4px 10px;
   transition: all 120ms ease-out;
 }
@@ -5008,6 +5081,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 3px 8px;
   cursor: pointer;
   transition: all 120ms ease-out;
@@ -5150,6 +5224,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 12px 14px;
   overflow-x: auto;
 }
@@ -5213,6 +5288,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   color: var(--text-dim);
   border: 1px solid transparent;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 3px 10px;
 }
 
@@ -5291,6 +5367,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   width: 34px;
   border: 1px dashed color-mix(in srgb, var(--text-faint) 55%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
 }
@@ -5313,6 +5390,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   text-align: left;
   padding: 7px 10px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .add-pane-item:hover {
@@ -5352,6 +5430,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   width: 24px;
   height: 22px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -5441,6 +5520,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   padding: 0 5px 0 4px;
   margin-left: 2px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font: 11.5px var(--ui-font);
   white-space: nowrap;
@@ -5493,7 +5573,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   padding: 5px;
   background: var(--elev-2, var(--bg-pane));
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
   animation: device-menu-in 0.12s ease-out;
 }
@@ -5521,6 +5602,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   width: 100%;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font: 12px var(--ui-font);
   color: var(--text-dim);
   text-align: left;
@@ -5566,6 +5648,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   left: 0;
   padding: var(--head) var(--bezel) var(--bezel);
   border-radius: calc(var(--screen-radius) + var(--bezel));
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: linear-gradient(155deg, #4a4f57 0%, #23262b 26%, #14161a 60%, #2c3037 100%);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.09),
@@ -5585,6 +5668,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
 
 .device-screen {
   border-radius: var(--screen-radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: #000;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.9);
 }
@@ -5607,7 +5691,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
 
 .device-frame[data-cutout="notch"] .device-cutout {
   width: 96px;
-  border-radius: 0 0 7px 7px;
+  border-radius: 0 0 10px 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   top: calc(var(--bezel) / 2);
 }
 
@@ -5775,7 +5860,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
 .fold-shade {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35));
   opacity: 0;
   pointer-events: none;
@@ -5857,6 +5942,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 10px;
   outline: none;
 }
@@ -5884,6 +5970,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 10px;
   outline: none;
 }
@@ -5899,6 +5986,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 8px 10px;
   margin-bottom: 8px;
 }
@@ -5914,6 +6002,7 @@ body.ext-dragging .drop-hint[class*="region-"] {
 .backup-row {
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-app);
   padding: 7px 10px;
 }
@@ -6032,7 +6121,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
 .skel {
   position: relative;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: color-mix(in srgb, var(--text) 6%, transparent);
 }
 
@@ -6200,7 +6290,8 @@ body.ext-dragging .drop-hint[class*="region-"] {
   will-change: transform, opacity;
   pointer-events: none;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-app);
   border: 1px solid var(--border);
   box-shadow:
@@ -6363,7 +6454,8 @@ body.dragging-file-dock {
 .tb-brand img {
   width: 17px;
   height: 17px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent),
     0 1px 2px rgba(0, 0, 0, 0.3);
   -webkit-user-drag: none;
@@ -6439,7 +6531,8 @@ body.dragging-file-dock {
   height: 24px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   transition: background var(--t-fast), color var(--t-fast);
 }

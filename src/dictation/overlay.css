@@ -156,7 +156,8 @@
   top: 0;
   width: 168px;
   height: 44px;
-  border-radius: 22px;
+  border-radius: 31px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   opacity: 0;
   transition: opacity 300ms ease-out;

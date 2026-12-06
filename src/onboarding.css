@@ -41,6 +41,7 @@
   background: var(--bg-sidebar);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   animation: ob-card-in 420ms var(--ease-spring) both;
@@ -181,7 +182,8 @@
 .ob-mark {
   width: 68px;
   height: 68px;
-  border-radius: 16px;
+  border-radius: 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   margin-bottom: 22px;
   image-rendering: -webkit-optimize-contrast;
   box-shadow: var(--shadow-2);
@@ -228,6 +230,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   cursor: pointer;
   text-align: left;
   transition:
@@ -258,6 +261,7 @@
   display: block;
   height: 46px;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid;
   overflow: hidden;
 }
@@ -313,6 +317,7 @@
   background: var(--bg-pane);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-family: var(--mono);
   font-size: var(--ob-pv-size);
   line-height: 1.5;
@@ -366,6 +371,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .ob-seg button {
@@ -374,6 +380,7 @@
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 13px;
   cursor: pointer;
   transition:
@@ -435,6 +442,7 @@
   place-items: center;
   height: 52px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-app);
   border: 1px solid var(--border);
   color: var(--accent);
@@ -537,6 +545,7 @@
   background: var(--bg-app);
   border: 1px dashed var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   cursor: pointer;
   text-align: left;
   transition:
@@ -615,6 +624,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px 12px;
   cursor: pointer;
   transition:
@@ -661,6 +671,7 @@
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 6px 10px;
   cursor: pointer;
   transition: color var(--t-fast);
@@ -690,6 +701,7 @@
   background: var(--accent);
   border: 1px solid transparent;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 8px 20px;
   white-space: nowrap;
   cursor: pointer;

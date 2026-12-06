@@ -19,7 +19,8 @@
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text);
   background: color-mix(in srgb, var(--text) 6%, transparent);
   border: 1px solid var(--hairline);
@@ -120,7 +121,8 @@
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   opacity: 0;
   transition:
@@ -187,7 +189,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--acct-left);
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: var(--acct-color);
   transition: width var(--t-med);
 }

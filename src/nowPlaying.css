@@ -83,7 +83,8 @@
   flex: none;
   width: 18px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   background: linear-gradient(140deg,
       color-mix(in srgb, var(--np-tint) 55%, var(--bg-raised)),
@@ -418,7 +419,8 @@
   flex: none;
   width: 68px;
   height: 68px;
-  border-radius: 13px;
+  border-radius: 18px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   background: linear-gradient(140deg,
       color-mix(in srgb, var(--np-tint) 50%, var(--bg-raised)),
@@ -566,7 +568,7 @@
   inset: 0;
   transform: scaleX(0);
   transform-origin: left;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: color-mix(in srgb, var(--text) 78%, transparent);
   transition: background 200ms ease;
 }
@@ -811,7 +813,8 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px 6px 8px;
-  border-radius: 11px;
+  border-radius: 15px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
   color: var(--text-dim);
   background: color-mix(in srgb, var(--text) 5%, transparent);
@@ -899,7 +902,8 @@
   justify-content: center;
   gap: 8px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   font-size: 12px;
   background: color-mix(in srgb, var(--text) 4.5%, var(--bg-sidebar));
@@ -944,7 +948,8 @@
 .tbw-pv-media .tbw-pv-art {
   width: 18px;
   height: 18px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: linear-gradient(140deg, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--bg-raised)));
 }
 
@@ -1037,7 +1042,8 @@
   align-items: center;
   gap: 12px;
   padding: 9px 12px 9px 6px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--elev-1);
   box-shadow: inset 0 0 0 1px var(--hairline);
   transition: box-shadow 200ms ease, background 200ms ease, opacity 200ms ease;
@@ -1060,7 +1066,8 @@
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   cursor: grab;
   touch-action: none;
@@ -1082,7 +1089,8 @@
   height: 30px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
 }

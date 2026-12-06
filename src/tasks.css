@@ -10,9 +10,9 @@
 .tasks {
   --tk-ctl: 28px;
   --tk-pad: 20px;
-  --tk-r-card: 10px;
-  --tk-r-ctl: 8px;
-  --tk-r-chip: 6px;
+  --tk-r-card: 14px;
+  --tk-r-ctl: 11px;
+  --tk-r-chip: 8px;
   --tk-drawer: 348px;
 
   display: none;
@@ -51,7 +51,8 @@
   height: min(780px, calc(100vh - 72px));
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 16px;
+  border-radius: 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
@@ -131,6 +132,7 @@
   height: var(--tk-ctl);
   padding: 0 14px;
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--accent);
   color: var(--on-accent);
   font-size: 12.5px;
@@ -159,6 +161,7 @@
   width: var(--tk-ctl);
   height: var(--tk-ctl);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   flex-shrink: 0;
   transition: background var(--t-fast), color var(--t-fast);
@@ -212,6 +215,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 0 10px 0 28px;
   outline: none;
   transition: border-color var(--t-fast), background var(--t-fast);
@@ -248,6 +252,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   flex-shrink: 0;
 }
 
@@ -258,6 +263,7 @@
   gap: 6px;
   padding: 0 11px;
   border-radius: calc(var(--tk-r-ctl) - 3px);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font-size: 12px;
   transition: background var(--t-fast), color var(--t-fast);
@@ -524,7 +530,8 @@
   color: var(--text);
   background: var(--bg-app);
   border: 1px solid var(--accent);
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 2px 6px;
   margin: -3px 0;
   outline: none;
@@ -536,7 +543,8 @@
   width: 20px;
   height: 20px;
   margin: -2px -4px -2px 0;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   opacity: 0;
   flex: none;
@@ -573,6 +581,7 @@
   margin-top: 4px;
   border: 1px dashed var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font-size: 12px;
   transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
@@ -612,6 +621,7 @@
   gap: 10px;
   border: 1px dashed var(--border);
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--elev-1);
   color: var(--text-faint);
   transition: width 220ms var(--ease-out), border-color var(--t-fast),
@@ -654,6 +664,7 @@
   padding: 10px 12px;
   border: 1px dashed var(--border);
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font-size: 12px;
 }
@@ -672,6 +683,7 @@
   padding: 9px 12px;
   min-height: 42px;
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid transparent;
   cursor: pointer;
   transition: background var(--t-fast), border-color var(--t-fast);
@@ -761,6 +773,7 @@
   display: grid;
   place-items: center;
   border-radius: var(--tk-r-chip);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   opacity: 0;
   transition: opacity var(--t-fast), background var(--t-fast), color var(--t-fast);
@@ -792,6 +805,7 @@
   height: 19px;
   padding: 0 7px;
   border-radius: var(--tk-r-chip);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--elev-1);
   border: 1px solid var(--border-soft);
   font-size: 10.5px;
@@ -872,6 +886,7 @@
   background: var(--elev-1);
   border: 1px solid var(--hairline);
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 12px;
   transition: border-color var(--t-fast), background var(--t-fast);
 }
@@ -917,6 +932,7 @@
   padding: 18px 10px;
   border: 1px dashed var(--border);
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font-size: 12px;
 }
@@ -934,6 +950,7 @@
   margin-top: 0;
   height: var(--tk-ctl);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px dashed var(--border);
   color: var(--text-faint);
   font-size: 12px;
@@ -956,6 +973,7 @@
   background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-card);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 11px 12px;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
@@ -1018,7 +1036,7 @@
 .tasks-card2-progress span {
   display: block;
   height: 100%;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: var(--success);
 }
 
@@ -1130,11 +1148,13 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .tasks-seg-btn {
   flex: 1;
   border-radius: calc(var(--tk-r-ctl) - 3px);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   font-size: 11.5px;
   font-weight: 500;
@@ -1188,6 +1208,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 0 10px;
   outline: none;
   color-scheme: dark;
@@ -1212,6 +1233,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: border-color var(--t-fast);
 }
 
@@ -1250,6 +1272,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 9px 10px;
   outline: none;
   resize: vertical;
@@ -1282,6 +1305,7 @@
   padding: 4px 6px;
   margin: 0 -6px;
   border-radius: var(--tk-r-chip);
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .tasks-subtask-row:hover {
@@ -1292,7 +1316,8 @@
   flex: none;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1.5px solid var(--text-faint);
   display: grid;
   place-items: center;
@@ -1344,7 +1369,8 @@
   place-items: center;
   color: var(--text-faint);
   opacity: 0;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: opacity var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
 
@@ -1377,6 +1403,7 @@
   background: transparent;
   border: 1px dashed var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   outline: none;
   transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
@@ -1426,6 +1453,7 @@
   background: var(--bg-app);
   border: 1px solid var(--border-soft);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   transition: border-color var(--t-fast);
 }
 
@@ -1462,7 +1490,8 @@
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   transition: color var(--t-fast), background var(--t-fast);
 }
@@ -1518,6 +1547,7 @@
   height: var(--tk-ctl);
   padding: 0 11px;
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid transparent;
   font-size: 12px;
   font-weight: 500;
@@ -1614,7 +1644,8 @@ button.tasks-deleg-pill span {
   width: 326px;
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   padding: 14px;
   display: none;
@@ -1702,6 +1733,7 @@ button.tasks-deleg-pill span {
   padding: 0 10px;
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--text-dim);
   display: flex;
@@ -1742,6 +1774,7 @@ button.tasks-deleg-pill span {
   background: var(--bg-app);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 0 10px;
   outline: none;
   color-scheme: dark;
@@ -1768,6 +1801,7 @@ button.tasks-deleg-pill span {
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--text);
   transition: border-color var(--t-fast), background var(--t-fast);
@@ -1809,6 +1843,7 @@ button.tasks-deleg-pill span {
   height: var(--tk-ctl);
   padding: 0 11px;
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--danger);
   flex-shrink: 0;
@@ -1824,6 +1859,7 @@ button.tasks-deleg-pill span {
   height: var(--tk-ctl);
   padding: 0 14px;
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--accent);
   color: var(--on-accent);
   font-size: 12.5px;
@@ -1847,7 +1883,8 @@ button.tasks-deleg-pill span {
   width: 244px;
   background: var(--bg-sidebar);
   border: 1px solid var(--hairline);
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
   padding: 6px;
   display: none;
@@ -1887,6 +1924,7 @@ button.tasks-deleg-pill span {
   height: var(--tk-ctl);
   padding: 0 9px;
   border-radius: var(--tk-r-chip);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text);
   font-size: 12.5px;
   text-align: left;
@@ -2029,6 +2067,7 @@ button.tasks-deleg-pill span {
   height: var(--tk-ctl);
   border: 1px solid var(--border);
   border-radius: var(--tk-r-ctl);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   font-size: 11.5px;
   white-space: nowrap;
@@ -2151,7 +2190,7 @@ body.tasks-dragging .tasks-card2 {
   position: absolute;
   inset: 0;
   border: 1.5px dashed var(--accent);
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: var(--accent-dim);
 }
 

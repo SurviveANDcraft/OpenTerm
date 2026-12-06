@@ -1269,6 +1269,7 @@
   justify-content: center;
   gap: 8px;
   border-radius: var(--ap-r-lg);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
@@ -1326,6 +1327,7 @@
   display: grid;
   place-items: center;
   border-radius: var(--ap-r);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
 }
 
@@ -1403,7 +1405,7 @@
 /* Buddy's back: a dome, each slice further away and smaller than the last. */
 .vb-s {
   inset: 0;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: color-mix(in srgb, var(--vo-c) calc(82% - var(--i) * 5%), black);
   transform: translateZ(calc(var(--i) * -3.2cqw)) scale(calc(1 - var(--i) * var(--i) * 0.0125));
 }
@@ -1431,7 +1433,7 @@
 .vt-slab {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: color-mix(in srgb, var(--text) calc(20% - var(--i) * 1.6%), var(--bg-sidebar));
   transform: translateZ(calc(var(--i) * -3.4cqw)) scale(calc(1 - var(--i) * var(--i) * 0.006));
 }

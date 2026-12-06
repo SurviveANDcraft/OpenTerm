@@ -173,6 +173,7 @@
   margin: -4px 12px 10px;
   padding: 0 10px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   background: var(--elev-1);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
@@ -275,7 +276,8 @@
   width: 20px;
   height: 20px;
   margin-left: auto;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   opacity: 0;
 }
 
@@ -298,6 +300,7 @@
   padding: 5px 8px 5px 10px;
   margin-bottom: 1px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   cursor: pointer;
 }
 
@@ -393,7 +396,8 @@
   width: 20px;
   height: 18px;
   margin-right: -3px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -442,7 +446,8 @@
   gap: 7px;
   height: 22px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 11.3px;
   color: var(--text-faint);
   text-align: left;
@@ -551,6 +556,7 @@
   background: var(--bg-pane);
   border: 1px solid var(--border);
   border-radius: var(--pane-radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-1);
   user-select: text;
   -webkit-user-select: text;
@@ -601,7 +607,8 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   outline: none;
   cursor: default;
 }
@@ -673,7 +680,8 @@
   margin: 0 0 8px;
   padding: 8px 8px 8px 12px;
   border: 1px solid var(--th-line-2);
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-surface);
   font-size: 12.5px;
   color: var(--th-ink);
@@ -715,7 +723,8 @@
   height: 26px;
   padding: 0 10px;
   border: 1px solid var(--th-line-2);
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: transparent;
   color: inherit;
   font: inherit;
@@ -739,7 +748,8 @@
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -750,7 +760,8 @@
 .tv-ibtn.small {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .tv-ibtn:hover,
@@ -840,7 +851,8 @@
 .tv-scroll::-webkit-scrollbar-thumb {
   background: color-mix(in srgb, var(--text) 12%, transparent);
   border: 3px solid transparent;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background-clip: padding-box;
 }
 
@@ -889,7 +901,8 @@
   position: relative;
   max-width: 100%;
   padding: 10px 15px 11px;
-  border-radius: 16px 16px 5px 16px;
+  border-radius: 22px 22px 7px 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-raised);
   box-shadow:
     0 1px 0 rgba(0, 0, 0, 0.22),
@@ -931,7 +944,8 @@
   height: 72px;
   max-width: 160px;
   object-fit: cover;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--th-line);
 }
 
@@ -1035,7 +1049,8 @@
   font-family: var(--mono);
   font-size: 0.86em;
   padding: 1.5px 5px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text);
   background: var(--th-fill-2);
   border: 1px solid var(--th-line);
@@ -1057,12 +1072,14 @@
 
 .tv-prose img {
   max-width: 100%;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .th-code {
   margin: 4px 0 12px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
@@ -1085,7 +1102,8 @@
 .th-code-copy {
   height: 22px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 11px;
   font-family: var(--ui-font);
   color: var(--text-faint);
@@ -1111,7 +1129,8 @@
   margin: 4px 0 12px;
   overflow-x: auto;
   border: 1px solid var(--th-line);
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .th-table table {
@@ -1171,7 +1190,8 @@
   height: 30px;
   padding: 0 10px 0 6px;
   margin-left: -6px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   color: var(--text-dim);
   user-select: none;
@@ -1274,7 +1294,8 @@
   gap: 8px;
   min-height: 28px;
   padding: 0 8px 0 0;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   color: var(--text-dim);
   user-select: none;
@@ -1495,7 +1516,8 @@ code.tv-target {
   place-items: center;
   width: 20px;
   height: 20px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -1534,7 +1556,8 @@ code.tv-target {
   flex-direction: column;
   gap: 4px;
   padding: 10px 12px 10px 12px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-surface);
   border: 1px solid var(--th-line);
   box-shadow: inset 2px 0 0 color-mix(in srgb, var(--status-sub) 55%, transparent);
@@ -1598,7 +1621,8 @@ code.tv-target {
   align-items: flex-start;
   gap: 9px;
   padding: 8px 8px 8px 12px;
-  border-radius: 9px 9px 0 0;
+  border-radius: 13px 13px 0 0;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
   border-bottom: none;
@@ -1608,7 +1632,8 @@ code.tv-target {
 }
 
 .tv-cmd.big {
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border-bottom: 1px solid var(--th-line);
   padding: 10px 12px;
   max-height: 160px;
@@ -1635,7 +1660,8 @@ code.tv-target {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -1667,7 +1693,8 @@ code.tv-target {
   max-height: 280px;
   overflow: auto;
   padding: 9px 12px 10px;
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 13px 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: color-mix(in srgb, var(--bg-app) 85%, var(--bg-pane));
   border: 1px solid var(--th-line);
   font-family: var(--mono);
@@ -1680,7 +1707,8 @@ code.tv-target {
 
 .tv-out:first-child,
 .tv-kv-label + .tv-out {
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
 }
 
 .tv-out.is-err {
@@ -1690,7 +1718,8 @@ code.tv-target {
 
 .tv-out-wait {
   padding: 8px 12px;
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 13px 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--th-line);
   font-size: 11.5px;
   color: var(--text-faint);
@@ -1716,7 +1745,8 @@ code.tv-target {
   max-height: 340px;
   overflow: auto;
   padding: 4px 0;
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
   font-family: var(--mono);
@@ -1780,7 +1810,8 @@ code.tv-target {
   gap: 7px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 9px 9px 0 0;
+  border-radius: 13px 13px 0 0;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px solid var(--th-line);
   border-bottom: none;
   background: var(--th-fill-1);
@@ -1795,7 +1826,8 @@ code.tv-target {
   align-items: flex-start;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--text-dim);
@@ -1911,7 +1943,8 @@ code.tv-target {
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
   opacity: 0;
 }
@@ -1934,7 +1967,8 @@ code.tv-target {
   height: auto;
   min-height: 36px;
   padding: 7px 8px 7px 10px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   color: color-mix(in srgb, var(--status-err) 80%, var(--text));
   background: color-mix(in srgb, var(--status-err) 8%, transparent);
@@ -1959,7 +1993,8 @@ code.tv-target {
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   font-weight: 600;
   color: var(--text);
@@ -2035,7 +2070,8 @@ code.tv-target {
 }
 
 .tv-plan {
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-surface);
   border: 1px solid var(--th-line);
   overflow: hidden;
@@ -2114,7 +2150,8 @@ code.tv-target {
   width: 14px;
   height: 14px;
   margin-top: 1.5px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: inset 0 0 0 1.5px var(--th-line-2);
 }
 
@@ -2161,7 +2198,8 @@ code.tv-target {
   gap: 8px;
   height: 32px;
   padding: 0 6px 0 11px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   color: var(--text-dim);
   background: var(--th-surface);
@@ -2193,7 +2231,8 @@ code.tv-target {
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -2223,7 +2262,8 @@ code.tv-target {
 .tv-sheet-card {
   display: flex;
   flex-direction: column;
-  border-radius: 16px 16px 0 0;
+  border-radius: 22px 22px 0 0;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: color-mix(in srgb, var(--status-wait) 4%, var(--th-raised));
   border: 1px solid color-mix(in srgb, var(--status-wait) 32%, var(--th-line));
   border-bottom: none;
@@ -2245,7 +2285,8 @@ code.tv-target {
   place-items: center;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: #1b1405;
   background: var(--status-wait);
   box-shadow: 0 2px 10px color-mix(in srgb, var(--status-wait) 35%, transparent);
@@ -2300,7 +2341,8 @@ code.tv-target {
 .tv-sheet-plan {
   padding: 12px 16px;
   margin: 0 14px 10px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
   max-height: 40vh;
@@ -2323,7 +2365,8 @@ code.tv-target {
   gap: 8px;
   height: 30px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text);
@@ -2414,7 +2457,8 @@ code.tv-target {
   align-items: flex-start;
   gap: 10px;
   padding: 8px 12px 8px 9px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
   border: 1px solid var(--th-line);
   background: var(--th-fill-1);
@@ -2436,7 +2480,8 @@ code.tv-target {
   flex: none;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 11px;
   font-weight: 700;
   color: var(--text-dim);
@@ -2471,7 +2516,8 @@ code.tv-target {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
+  border-radius: 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: color-mix(in srgb, var(--text) 4.5%, var(--bg-raised));
   border: 1px solid var(--th-line-2);
   box-shadow:
@@ -2541,7 +2587,8 @@ code.tv-target {
   min-width: 0;
   height: 28px;
   padding: 0 7px 0 8px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   font-weight: 500;
   color: var(--text-dim);
@@ -2581,7 +2628,8 @@ code.tv-target {
   gap: 5px;
   height: 28px;
   padding: 0 7px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text-faint);
@@ -2628,7 +2676,8 @@ code.tv-target {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -2688,7 +2737,8 @@ code.tv-target {
   position: relative;
   width: 56px;
   height: 56px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   border: 1px solid var(--th-line-2);
   animation: th-rise 200ms var(--th-ease);
@@ -2728,7 +2778,8 @@ code.tv-target {
   display: flex;
   flex-direction: column;
   padding: 5px;
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-raised);
   border: 1px solid var(--th-line-2);
   box-shadow: var(--shadow-pop);
@@ -2744,7 +2795,8 @@ code.tv-target {
   align-items: baseline;
   gap: 12px;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
 }
 
@@ -2806,6 +2858,7 @@ code.tv-target {
   display: grid;
   place-items: center;
   border-radius: calc(var(--pane-radius) - 2px);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent);
   background: color-mix(in srgb, var(--accent) 7%, color-mix(in srgb, var(--bg-pane) 80%, transparent));
   backdrop-filter: blur(3px);
@@ -2872,7 +2925,8 @@ code.tv-target {
   height: 52px;
   padding: 13px;
   margin-bottom: 20px;
-  border-radius: 16px;
+  border-radius: 22px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: linear-gradient(160deg, color-mix(in srgb, var(--text) 9%, var(--bg-pane)), var(--th-surface));
   border: 1px solid var(--th-line-2);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.26), inset 0 1px 0 color-mix(in srgb, var(--text) 9%, transparent);
@@ -2914,7 +2968,8 @@ code.tv-target {
   width: 264px;
   margin-top: 20px;
   padding: 3px;
-  border-radius: 11px;
+  border-radius: 15px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
   animation: th-rise 420ms var(--th-ease) backwards 80ms;
@@ -2927,7 +2982,8 @@ code.tv-target {
   bottom: 3px;
   left: 3px;
   width: calc(50% - 3px);
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: color-mix(in srgb, var(--text) 8%, var(--bg-raised));
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.3),
@@ -2946,7 +3002,8 @@ code.tv-target {
   justify-content: center;
   gap: 7px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-faint);
@@ -3094,7 +3151,8 @@ code.tv-target {
   width: 100%;
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   color: var(--text-dim);
 }
@@ -3221,7 +3279,8 @@ code.tv-target {
   flex-direction: column;
   gap: 2px;
   padding: 9px 11px 10px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-fill-1);
   border: 1px solid var(--th-line);
 }
@@ -3256,7 +3315,7 @@ code.tv-target {
 .tv-meter span {
   display: block;
   height: 100%;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 70%, transparent), var(--accent));
   transition: width 500ms var(--th-ease);
 }
@@ -3310,7 +3369,8 @@ code.tv-target {
   gap: 9px;
   min-height: 30px;
   padding: 4px 6px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
 }
 
@@ -3324,7 +3384,8 @@ code.tv-target {
   flex: none;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-family: var(--mono);
   font-size: 9.5px;
   font-weight: 700;
@@ -3387,7 +3448,8 @@ code.tv-target {
   height: 30px;
   padding: 0 6px;
   margin: 0 -6px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--text-dim);
   text-align: left;
@@ -3455,7 +3517,7 @@ code.tv-target {
 .tv-bar-track span {
   display: block;
   height: 100%;
-  border-radius: inherit;
+  border-radius: inherit; corner-shape: inherit;
   background: color-mix(in srgb, var(--accent) 55%, var(--text-faint));
 }
 
@@ -3498,7 +3560,8 @@ code.tv-target {
   flex-direction: column;
   min-width: 200px;
   padding: 5px;
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-raised);
   border: 1px solid var(--th-line-2);
   box-shadow: var(--shadow-pop);
@@ -3548,7 +3611,8 @@ code.tv-target {
   gap: 10px;
   min-height: 32px;
   padding: 6px 10px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
   color: var(--text-dim);
 }
@@ -3660,7 +3724,8 @@ code.tv-target {
   flex-direction: column;
   max-width: min(100%, 640px);
   margin: 4px 0;
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   overflow: hidden;
   background: var(--th-surface);
   border: 1px solid var(--th-line);
@@ -3695,7 +3760,8 @@ code.tv-target {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-faint);
 }
 
@@ -3800,7 +3866,8 @@ code.tv-target {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: var(--shadow-pop);
 }
 
@@ -3829,7 +3896,8 @@ code.tv-target {
 .tv-lightbox-btn {
   height: 28px;
   padding: 0 11px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   font-weight: 500;
   color: var(--text-dim);
@@ -3846,7 +3914,8 @@ code.tv-target {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
 }
 
@@ -3979,7 +4048,8 @@ code.tv-target {
   grid-template-columns: 1fr 1fr;
   gap: 3px;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 14px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
 }
@@ -3990,7 +4060,8 @@ code.tv-target {
   justify-content: center;
   gap: 7px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   font-weight: 550;
   color: var(--text-dim);
@@ -4037,7 +4108,8 @@ code.tv-target {
   gap: 8px;
   height: 32px;
   padding: 0 10px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-sunk);
   border: 1px solid var(--th-line);
   color: var(--text-faint);
@@ -4095,7 +4167,8 @@ code.tv-target {
   gap: 10px;
   width: 100%;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
   color: var(--text-dim);
 }
@@ -4140,7 +4213,8 @@ code.tv-target {
 
 .tv-mp-tag {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 9.5px;
   font-weight: 700;
   line-height: 15px;
@@ -4197,7 +4271,8 @@ code.tv-target {
   flex: none;
   width: 34px;
   height: 36px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-family: var(--mono);
   font-size: 9px;
   font-weight: 700;
@@ -4299,7 +4374,8 @@ code.tv-target {
   max-width: 260px;
   height: 34px;
   padding: 0 11px 0 4px;
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--text);
   background: var(--th-fill-1);
@@ -4313,7 +4389,8 @@ code.tv-target {
 .tv-pfile .tv-fext {
   width: 26px;
   height: 26px;
-  border-radius: 6px;
+  border-radius: 8px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 8px;
 }
 
@@ -4406,7 +4483,8 @@ code.tv-target {
 
 .tv-insp-card {
   flex: none;
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-fill-1);
   border: 1px solid var(--th-line);
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent);
@@ -4631,7 +4709,8 @@ code.tv-target {
   gap: 8px;
   min-height: 78px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: 17px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   border: 1px dashed var(--th-line-2);
   font-size: 11.5px;
   text-align: center;
@@ -4748,7 +4827,8 @@ code.tv-target {
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--th-fill-2);
   border: 1px solid var(--th-line);
 }
@@ -4798,7 +4878,8 @@ code.tv-target {
   gap: 4px;
   height: 18px;
   padding: 0 5px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 10px;
   color: var(--text-dim);
 }
@@ -4838,7 +4919,8 @@ code.tv-target {
 }
 
 .tv-input-mirror span {
-  border-radius: 4px;
+  border-radius: 6px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   box-shadow: 0 0 0 1.5px var(--mt-bg);
   background: var(--mt-bg);
   --mt-bg: color-mix(in srgb, var(--accent) 17%, transparent);
@@ -4858,7 +4940,8 @@ code.tv-target {
   flex-direction: column;
   max-height: min(430px, 56vh);
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 20px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   background: var(--bg-raised);
   border: 1px solid var(--th-line-2);
   box-shadow: var(--shadow-pop), 0 0 0 1px rgba(0, 0, 0, 0.12);
@@ -4917,7 +5000,8 @@ code.tv-target {
   width: 100%;
   min-height: 40px;
   padding: 4px 10px 4px 6px;
-  border-radius: 9px;
+  border-radius: 13px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   text-align: left;
   color: var(--text-dim);
 }
@@ -4931,7 +5015,8 @@ code.tv-target {
 .tv-mention-row .tv-fext {
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 8.5px;
 }
 
@@ -4941,7 +5026,8 @@ code.tv-target {
   flex: none;
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 10px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   color: var(--text-dim);
   background: var(--th-fill-2);
   border: 1px solid var(--th-line);
@@ -5045,7 +5131,8 @@ code.tv-target {
 .tv-mtag {
   display: inline-block;
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-weight: 550;
   line-height: 1.45;
   color: color-mix(in srgb, var(--accent) 75%, var(--text));
@@ -5175,7 +5262,8 @@ code.tv-target {
   width: 100%;
   height: 30px;
   padding: 0 8px;
-  border-radius: 8px;
+  border-radius: 11px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12.5px;
   font-weight: 650;
   color: var(--text);
@@ -5251,6 +5339,7 @@ code.tv-target {
   height: 28px;
   padding: 0 10px;
   border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
   font-size: 12px;
   color: var(--text-faint);
   text-align: left;
