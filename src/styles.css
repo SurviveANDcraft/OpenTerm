@@ -855,7 +855,7 @@ body.resizing-sidebar .sidebar {
 @keyframes menu-in {
   from {
     opacity: 0;
-    transform: translateY(-3px) scale(0.98);
+    transform: translateY(-3px) scale(0.96);
   }
 }
 
@@ -898,7 +898,9 @@ body.resizing-sidebar .sidebar {
   corner-shape: var(--corner-shape, superellipse(1.6));
   padding: 5px;
   box-shadow: var(--shadow-pop);
-  animation: menu-in 120ms var(--ease-out);
+  animation: menu-in 140ms var(--ease-out);
+  /* Opens out of the pointer it was summoned at. */
+  transform-origin: top left;
 }
 
 .context-menu.visible {
@@ -1544,8 +1546,23 @@ body.resizing-y .pane {
   /* Lifted off the app background rather than drawn flat on it — a pane reads
      as a window you could pick up. Kept shallow so a grid of them doesn't turn
      into a pile of overlapping shadows. */
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16), 0 6px 18px rgba(0, 0, 0, 0.12);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--text) 4%, transparent),
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.12);
   transition: border-color var(--t-med), box-shadow var(--t-med);
+}
+
+/* A split arrives with a short blur-to-sharp, like a lens pulling focus. */
+.pane.pane-enter {
+  animation: pane-enter 200ms var(--ease-out);
+}
+
+@keyframes pane-enter {
+  from {
+    opacity: 0.3;
+    filter: blur(4px);
+  }
 }
 
 .pane.focused {
@@ -1741,23 +1758,49 @@ body.resizing-y .pane {
   color: var(--text-dim);
 }
 
+/* The strip opens to exactly its own width (interpolate-size lets `width`
+   animate to `auto`), so the easing runs over the whole slide instead of
+   ending early against an oversized cap. The buttons drift in a few px behind
+   the opening, and fade a touch later, so they arrive rather than pop. */
 .pane-actions {
   display: flex;
   gap: 2px;
   opacity: 0;
-  max-width: 0;
+  width: 0;
   overflow: hidden;
+  interpolate-size: allow-keywords;
   transition:
-    opacity 120ms ease-out,
-    max-width 160ms ease-out;
+    width 300ms var(--ease-out),
+    opacity 180ms ease-out;
 }
 
-.pane-bar:hover .pane-actions,
+.pane-actions > * {
+  flex: none;
+  transform: translateX(6px);
+  transition: transform 300ms var(--ease-out);
+}
+
+.pane-bar.reveal .pane-actions,
+.pane-bar:not(.hover-intent):hover .pane-actions,
 .pane.focused .pane-actions {
   opacity: 1;
-  /* Comfortably wider than the buttons' natural width (6 × 22px + gaps) so
-     the transition isn't clipped mid-slide. */
-  max-width: 200px;
+  width: auto;
+  transition:
+    width 300ms var(--ease-out),
+    opacity 220ms ease-out 40ms;
+}
+
+.pane-bar.reveal .pane-actions > *,
+.pane-bar:not(.hover-intent):hover .pane-actions > *,
+.pane.focused .pane-actions > * {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-actions,
+  .pane-actions > * {
+    transition: none !important;
+  }
 }
 
 .pane-btn {
@@ -2212,7 +2255,11 @@ body.resizing-y .pane {
    30px strip is a button the user has to hunt for. */
 .pane.folded .pane-actions {
   opacity: 1;
-  max-width: 200px;
+  width: auto;
+}
+
+.pane.folded .pane-actions > * {
+  transform: none;
 }
 
 /* Split, queue and expand have no meaning while collapsed; fold and close do. */

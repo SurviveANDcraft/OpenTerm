@@ -296,6 +296,9 @@ export class PaneTerm {
   typedSinceSubmit = false;
   /** Input kept back while held (see holdInput), in arrival order. */
   private held: string[] | null = null;
+  /** Resolves at the shell's first prompt (its first working-directory report). */
+  private promptReady: Promise<void>;
+  private markPromptReady: () => void = () => {};
   private syncPill: HTMLElement;
   /** Pane action buttons whose tooltip shows the action's live keybind — refreshed
    *  in applySettings() whenever the user rebinds a shortcut. */
@@ -386,11 +389,13 @@ export class PaneTerm {
     mkBtn(ICONS.close, "closePane", () => handlers.onClose(id));
     this.refreshActionTooltips(settings);
 
-    // Double-clicking the bar folds/unfolds — the same gesture window title
-    // bars use, and the only one that works on a pane collapsed to a rail.
+    // Double-clicking the bar expands the pane to fill the session (and back),
+    // like a window title bar maximizes. A folded pane unfolds instead: on a
+    // rail that is the only thing the gesture can mean.
     bar.addEventListener("dblclick", (e) => {
       if ((e.target as HTMLElement).closest(".pane-btn, .pane-queue-badge")) return;
-      handlers.onToggleFold(id);
+      if (this.el.classList.contains("folded")) handlers.onToggleFold(id);
+      else handlers.onToggleZoom(id);
     });
 
     this.usagePill = createPaneUsagePill();
@@ -402,10 +407,54 @@ export class PaneTerm {
     this.liveBadge.hidden = true;
     bar.append(attnDot, this.agentIcon, this.titleEl, this.liveBadge, this.usagePill.el, this.queueBadge, actions);
 
-    // ---- right-click menu: Rename / Queue command / Usage & Costs / Close ----
+    // Hover intent: the buttons slide in only once the pointer rests on the
+    // bar, and never while it's on the usage pill. Sliding in pushes the pill
+    // left, so revealing them on any hover would pull it out from under a
+    // pointer heading for it.
+    // A pointer still travelling toward the pill is read as "going to the
+    // pill" and keeps the buttons back; one that pauses anywhere else reveals
+    // them after a beat.
+    bar.classList.add("hover-intent");
+    const REVEAL_DELAY = 150;
+    let revealTimer: number | null = null;
+    let lastX: number | null = null;
+    const cancelReveal = () => {
+      if (revealTimer !== null) window.clearTimeout(revealTimer);
+      revealTimer = null;
+    };
+    const armReveal = () => {
+      cancelReveal();
+      revealTimer = window.setTimeout(() => {
+        revealTimer = null;
+        bar.classList.add("reveal");
+      }, REVEAL_DELAY);
+    };
+    bar.addEventListener("pointermove", (e) => {
+      const dx = lastX === null ? 0 : e.clientX - lastX;
+      lastX = e.clientX;
+      if (bar.classList.contains("reveal")) return;
+      const pill = this.usagePill.el;
+      if ((e.target as HTMLElement).closest(".pane-usage-pill")) {
+        cancelReveal();
+        return;
+      }
+      const r = pill.classList.contains("hidden") ? null : pill.getBoundingClientRect();
+      const headingToPill = !!r && r.width > 0 && e.clientX < r.left && dx > 0;
+      if (headingToPill) cancelReveal();
+      else if (revealTimer === null || dx !== 0) armReveal();
+    });
+    bar.addEventListener("pointerleave", () => {
+      cancelReveal();
+      lastX = null;
+      bar.classList.remove("reveal");
+    });
+
+    // ---- right-click menu: Fold / Rename / Queue command / Usage & Costs ----
     const ctxMenu = document.createElement("div");
     ctxMenu.className = "context-menu";
     this.ctxMenu = ctxMenu;
+    const ctxFold = document.createElement("button");
+    ctxFold.className = "context-menu-item";
     const ctxRename = document.createElement("button");
     ctxRename.className = "context-menu-item";
     ctxRename.textContent = "Rename";
@@ -423,14 +472,12 @@ export class PaneTerm {
     ctxRestart.className = "context-menu-item";
     ctxRestart.textContent = "Restart agent";
     ctxRestart.title = "Quit the agent and resume the same conversation, e.g. after switching accounts";
-    const ctxClose = document.createElement("button");
-    ctxClose.className = "context-menu-item danger";
-    ctxClose.textContent = "Close";
-    ctxMenu.append(ctxThread, ctxSep, ctxRename, ctxQueue, ctxUsage, ctxRestart, ctxClose);
+    ctxMenu.append(ctxFold, ctxThread, ctxSep, ctxRename, ctxQueue, ctxUsage, ctxRestart);
     document.body.appendChild(ctxMenu);
 
     const closeCtxMenu = () => ctxMenu.classList.remove("visible");
     const openCtxMenu = (x: number, y: number) => {
+      ctxFold.textContent = this.el.classList.contains("folded") ? "Unfold" : "Fold";
       ctxRestart.hidden = !handlers.canRestartAgent(id);
       const thread = handlers.threadAction(id);
       ctxThread.hidden = ctxSep.hidden = !thread;
@@ -495,9 +542,9 @@ export class PaneTerm {
       closeCtxMenu();
       handlers.onRestartAgent(id);
     });
-    ctxClose.addEventListener("click", () => {
+    ctxFold.addEventListener("click", () => {
       closeCtxMenu();
-      handlers.onClose(id);
+      handlers.onToggleFold(id);
     });
     document.addEventListener("pointerdown", (e) => {
       if (ctxMenu.classList.contains("visible") && !ctxMenu.contains(e.target as Node)) closeCtxMenu();
@@ -678,8 +725,10 @@ export class PaneTerm {
     // PowerShell's prompt / cmd's PROMPT to emit OSC 9;9; other shells may send
     // OSC 7). Remembered per pane so a restart reopens the pane where it was.
     let lastCwd: string | null = null;
+    this.promptReady = new Promise<void>((r) => (this.markPromptReady = r));
     const reportCwd = (cwd: string | null): boolean => {
       if (!cwd) return false;
+      this.markPromptReady();
       if (cwd !== lastCwd) {
         lastCwd = cwd;
         handlers.onCwdChange(this.id, cwd);
@@ -1083,11 +1132,11 @@ export class PaneTerm {
       if (!isNew) return;
       const line = typeof resumeCommand === "string" ? resumeCommand : await resumeCommand;
       if (line && !this.disposed) {
-        // ConPTY buffers stdin, so this lands as soon as the shell starts reading.
-        setTimeout(() => {
-          if (this.disposed) return;
-          void writePty(this.id, line + "\r");
-        }, 700);
+        // Typed at the shell's first prompt (it reports its folder there), or
+        // after 700 ms for shells that never do.
+        const prompt = this.promptReady.then(() => new Promise<void>((r) => setTimeout(r, 30)));
+        await Promise.race([prompt, new Promise<void>((r) => setTimeout(r, 700))]);
+        if (!this.disposed) void writePty(this.id, line + "\r");
       }
     } catch (e) {
       this.term.write(`\x1b[31mFailed to start shell: ${e}\x1b[0m\r\n`);

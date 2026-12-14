@@ -4,6 +4,18 @@ import { listen } from "@tauri-apps/api/event";
 /** Resolves true when this call actually spawned a new shell process, false
  *  when a PTY for this pane id was already running and got reused (e.g. a
  *  dev-mode reload re-requesting a pane that never really went away). */
+/** Spawns still in flight, by pane id. Spawning runs off the backend main
+ *  thread, so a write, resize or kill sent meanwhile could reach the backend
+ *  before the shell exists and be dropped; those wait for the spawn instead
+ *  (in call order: their continuations queue on the same promise). */
+const spawning = new Map<string, Promise<unknown>>();
+
+/** Runs `f` now, or once a pending spawn of `id` settles. */
+function afterSpawn<T>(id: string, f: () => Promise<T>): Promise<T> {
+  const p = spawning.get(id);
+  return p ? p.then(f, f) : f();
+}
+
 export function spawnPty(
   id: string,
   cols: number,
@@ -13,7 +25,7 @@ export function spawnPty(
   args?: string[] | null,
   fallbackCwd?: string | null
 ): Promise<boolean> {
-  return invoke("spawn_pty", {
+  const p = invoke<boolean>("spawn_pty", {
     id,
     cols,
     rows,
@@ -22,18 +34,32 @@ export function spawnPty(
     args: args ?? null,
     fallbackCwd: fallbackCwd ?? null,
   });
+  const settled = p.then(
+    () => undefined,
+    () => undefined
+  );
+  spawning.set(id, settled);
+  void settled.then(() => {
+    if (spawning.get(id) === settled) spawning.delete(id);
+  });
+  return p;
+}
+
+/** Readies a spare shell in `cwd` so the next split there is instant. */
+export function prewarmPty(shell: string, cwd: string | null, cols: number, rows: number): Promise<void> {
+  return invoke("prewarm_pty", { shell, cwd, cols, rows });
 }
 
 export function writePty(id: string, data: string): Promise<void> {
-  return invoke("write_pty", { id, data });
+  return afterSpawn(id, () => invoke("write_pty", { id, data }));
 }
 
 export function resizePty(id: string, cols: number, rows: number): Promise<void> {
-  return invoke("resize_pty", { id, cols, rows });
+  return afterSpawn(id, () => invoke("resize_pty", { id, cols, rows }));
 }
 
 export function killPty(id: string): Promise<void> {
-  return invoke("kill_pty", { id });
+  return afterSpawn(id, () => invoke("kill_pty", { id }));
 }
 
 export interface PaneSessionLink {

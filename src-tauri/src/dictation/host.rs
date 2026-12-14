@@ -18,9 +18,9 @@ use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 use super::audio::{self, Capture, CaptureError};
-use super::store::{write_json_atomic, Store, FOCUS_REQUEST_FILE};
+use super::store::{write_json_atomic, DeliverRequest, Store, DELIVER_REQUEST_FILE, FOCUS_REQUEST_FILE};
 use super::{
-    agent_running, data_dir, signal, sound, with_command_lock, Config, AGENT_ARG, command_event, focus_event,
+    agent_running, data_dir, deliver_event, signal, sound, with_command_lock, Config, AGENT_ARG, command_event, focus_event,
     quit_event, SETTINGS_ARG,
 };
 
@@ -74,6 +74,34 @@ pub fn start_focus_listener(app: AppHandle) {
             if !pane.is_empty() {
                 let _ = app.emit("dictation-focus-pane", pane);
             }
+        }
+        let _ = CloseHandle(event);
+    });
+}
+
+/// Watches for the dictation process handing over a transcript for a pane;
+/// the frontend types it into that pane wherever focus is.
+pub fn start_deliver_listener(app: AppHandle) {
+    std::thread::spawn(move || unsafe {
+        let Ok(event) = CreateEventW(None, false, false, deliver_event()) else { return };
+        loop {
+            if WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 {
+                break;
+            }
+            let Some(dir) = data_dir(&app) else { continue };
+            let path = dir.join(DELIVER_REQUEST_FILE);
+            let Some(req) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|s| serde_json::from_str::<DeliverRequest>(&s).ok())
+            else {
+                continue;
+            };
+            // Consumed: a stray signal later must not type it a second time.
+            let _ = std::fs::remove_file(&path);
+            let _ = app.emit(
+                "dictation-deliver",
+                serde_json::json!({ "pane": req.pane, "text": req.text, "submit": req.submit }),
+            );
         }
         let _ = CloseHandle(event);
     });

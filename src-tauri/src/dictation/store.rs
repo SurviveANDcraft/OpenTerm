@@ -84,6 +84,15 @@ pub const FOCUSED_AGENT_FILE: &str = "focused_agent";
 /// Pane the dictation process wants the main app to focus, so a locked
 /// transcript can go back to the pane it was dictated into.
 pub const FOCUS_REQUEST_FILE: &str = "focus_pane";
+pub const DELIVER_REQUEST_FILE: &str = "deliver_pane.json";
+
+/// A transcript for the main app to type into a pane (see `deliver_event`).
+#[derive(Serialize, Deserialize)]
+pub struct DeliverRequest {
+    pub pane: String,
+    pub text: String,
+    pub submit: bool,
+}
 
 pub struct Store {
     dir: PathBuf,
@@ -124,6 +133,14 @@ impl Store {
     pub fn write_focus_request(&self, pane: &str) {
         let _ = std::fs::create_dir_all(&self.dir);
         let _ = std::fs::write(self.dir.join(FOCUS_REQUEST_FILE), pane);
+    }
+
+    /// Hands a transcript to the main app, which types it into `pane`.
+    /// Paired with `signal(deliver_event())` by the caller.
+    pub fn write_deliver_request(&self, pane: &str, text: &str, submit: bool) {
+        let req = DeliverRequest { pane: pane.to_string(), text: text.to_string(), submit };
+        let _ = fs::create_dir_all(&self.dir);
+        let _ = write_json_atomic(&self.dir.join(DELIVER_REQUEST_FILE), &req);
     }
 
     pub fn audio_dir(&self) -> PathBuf {

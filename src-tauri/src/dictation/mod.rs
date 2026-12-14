@@ -88,6 +88,10 @@ named_object!(
     /// Agent -> main app: "focus the pane named in `focus_pane`".
     pub(crate) focus_event = "Local\\OpenTermDictationFocus"
 );
+named_object!(
+    /// Agent -> main app: "type the transcript in deliver_pane.json into its pane".
+    pub(crate) deliver_event = "Local\\OpenTermDictationDeliver"
+);
 named_object!(command_lock = "Local\\OpenTermDictationCommandLock");
 
 /// Long enough to let native Ctrl+Win+<key> shortcuts through untouched.
@@ -100,6 +104,10 @@ const MIN_UNSENT_MS: u64 = 1000;
 const ESC_CONFIRM: Duration = Duration::from_millis(1500);
 /// Pause between the paste and the Enter that sends it.
 const SUBMIT_DELAY: Duration = Duration::from_millis(250);
+/// Time the target app gets to act on a paste before focus goes back to where
+/// the user is now (keystrokes are routed to whichever window is in front
+/// when they're processed, not when they're sent).
+const RETURN_DELAY: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -934,9 +942,49 @@ fn deliver(
         return Outcome::NothingHeard;
     }
 
+    // Dictated into an OpenTerm pane: the app types it into that pane's
+    // terminal itself, so nothing needs to come to the front. Works with the
+    // user already in another pane, window or app.
+    if let Some((o, pane)) = origin
+        .as_ref()
+        .filter(|o| cfg.settings.lock_target && o.openterm && paste::window_alive(o.hwnd))
+        .and_then(|o| o.pane.clone().map(|p| (o, p)))
+    {
+        let target = paste::inspect_origin(o);
+        let prepared = paste::prepare_text(&text, true);
+        let _ = paste::set_clipboard(&prepared);
+        store.write_deliver_request(&pane, &prepared, submit);
+        signal(deliver_event());
+        let item = HistoryItem {
+            id: store::new_id(),
+            text: text.clone(),
+            created_at: store::now_ms(),
+            duration_ms: rec.duration_ms(),
+            language: cfg.settings.language.clone(),
+            app: target.app,
+            cost: t.cost,
+            audio: None,
+            audio_expired: false,
+        };
+        let seconds = t.seconds.unwrap_or(rec.duration_ms() as f64 / 1000.0);
+        store.add_history(item, Some(&flac), seconds);
+        return Outcome::Delivered(if submit { "Sent" } else { "Pasted" });
+    }
+
+    // Anywhere else, keystrokes only reach the window in front: bring the
+    // dictated-into window back for the paste, then return to wherever the
+    // user has gone since.
+    let came_from = paste::foreground_hwnd();
+    let origin_hwnd = origin.as_ref().map(|o| o.hwnd);
     let (target, reachable) = resolve_target(cfg, store, origin);
     let prepared = paste::prepare_text(&text, target.terminal);
     let copied = paste::set_clipboard(&prepared).is_ok();
+    let return_focus = || {
+        if cfg.settings.lock_target && came_from != 0 && Some(came_from) != origin_hwnd && paste::window_alive(came_from) {
+            thread::sleep(RETURN_DELAY);
+            paste::focus_window(came_from);
+        }
+    };
     let label = if !copied {
         None
     } else if !reachable {
@@ -949,8 +997,10 @@ fn deliver(
             // taken as a newline rather than "send".
             thread::sleep(SUBMIT_DELAY);
             hotkey::send_enter();
+            return_focus();
             Some("Sent")
         } else {
+            return_focus();
             Some("Pasted")
         }
     } else {

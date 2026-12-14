@@ -186,6 +186,9 @@ fn handle_conn(mut stream: TcpStream, app: AppHandle, seq: std::sync::Arc<Mutex<
         return;
     }
     let (mut pane, agent) = (parts[2].to_string(), parts[3].to_string());
+    if let Some(to) = aliases().lock().unwrap().get(&pane) {
+        pane = to.clone();
+    }
     let mut body = Vec::new();
     let _ = reader.take(MAX_PAYLOAD).read_to_end(&mut body);
     let _ = stream.write_all(b"k");
@@ -329,6 +332,19 @@ pub fn pty_env(pane_id: &str) -> Vec<(&'static str, String)> {
 
 pub fn forget_pane(pane_id: &str) {
     replay().lock().unwrap().remove(pane_id);
+    aliases().lock().unwrap().retain(|_, to| to != pane_id);
+}
+
+/// Env ids handed over to another pane: a shell started ahead of time as a
+/// spare carries its own id in the env, and reports under the pane that
+/// adopted it.
+fn aliases() -> &'static Mutex<HashMap<String, String>> {
+    static A: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    A.get_or_init(Default::default)
+}
+
+pub fn alias_pane(from: &str, to: &str) {
+    aliases().lock().unwrap().insert(from.to_string(), to.to_string());
 }
 
 /// Every buffered event, oldest first — replayed by a frontend that (re)loaded

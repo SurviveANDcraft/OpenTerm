@@ -427,7 +427,8 @@ pub fn kill_all() {
 
 // ------------------------------------------------------------ persistence
 
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 pub fn thread_journal_read(app: AppHandle, id: String) -> Result<String, String> {
     let path = journal_path(&app, &id)?;
     match fs::read_to_string(&path) {
@@ -645,7 +646,8 @@ pub fn thread_journal_delete(app: AppHandle, id: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 pub fn threads_index_load(app: AppHandle) -> Result<String, String> {
     let path = threads_dir(&app)?.join("index.json");
     match fs::read_to_string(&path) {

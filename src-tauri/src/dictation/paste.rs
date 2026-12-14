@@ -225,6 +225,10 @@ fn settles_on(h: HWND) -> bool {
     false
 }
 
+pub fn window_alive(raw: isize) -> bool {
+    unsafe { IsWindow(Some(hwnd_of(raw))) }.as_bool()
+}
+
 pub fn is_foreground(raw: isize) -> bool {
     foreground_hwnd() == raw
 }

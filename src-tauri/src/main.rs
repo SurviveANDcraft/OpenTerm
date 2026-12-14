@@ -8,8 +8,8 @@ use std::{
     fs,
     io::{Read, Write},
     sync::{
-        atomic::{AtomicIsize, Ordering},
-        Mutex, OnceLock,
+        atomic::{AtomicIsize, AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -67,8 +67,32 @@ struct PtyHandle {
     child: Box<dyn Child + Send + Sync>,
 }
 
+/// Where a shell's output goes. A spare shell (see `Spare`) keeps its output
+/// in `pending` until a pane adopts it; adoption swaps `id` and flushes.
+struct ReaderLink {
+    id: String,
+    pending: Option<Vec<u8>>,
+}
+
+/// One shell started ahead of time, so splitting a pane doesn't wait out the
+/// shell's own startup (~0.5 s for PowerShell). Adopted by the next plain
+/// spawn that asks for the same shell in the same folder.
+struct Spare {
+    shell: String,
+    dir: Option<String>,
+    id: String,
+    pid: Option<u32>,
+    handle: PtyHandle,
+    link: Arc<Mutex<ReaderLink>>,
+}
+
 #[derive(Default)]
-struct PtyManager(Mutex<HashMap<String, PtyHandle>>);
+struct PtyManager(Mutex<HashMap<String, PtyHandle>>, Mutex<Option<Spare>>);
+
+/// Bumped by every request for a spare; a refill that wakes to a newer number
+/// was superseded and does nothing (restoring a dozen panes at startup must
+/// not start and kill a dozen spares).
+static SPARE_GEN: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Serialize)]
 struct PtyOutput {
@@ -81,7 +105,207 @@ struct PtyExit {
     id: String,
 }
 
-#[tauri::command]
+fn normalize_shell(shell: String) -> String {
+    if shell.trim().is_empty() {
+        "powershell.exe".to_string()
+    } else {
+        shell
+    }
+}
+
+fn resolve_dir(cwd: Option<String>, fallback_cwd: Option<String>) -> Option<String> {
+    [cwd, fallback_cwd]
+        .into_iter()
+        .flatten()
+        .find(|c| !c.trim().is_empty() && std::path::Path::new(c).is_dir())
+        .or_else(|| std::env::var("USERPROFILE").ok())
+}
+
+fn same_dir(a: &Option<String>, b: &Option<String>) -> bool {
+    let norm = |d: &Option<String>| {
+        d.as_deref()
+            .map(|s| s.trim_end_matches(['\\', '/']).to_lowercase())
+    };
+    norm(a) == norm(b)
+}
+
+/// Starts `shell` in a new pseudo console. `env_id` is the id hooks inside it
+/// report as their pane.
+fn open_shell(
+    shell: &str,
+    args: Option<Vec<String>>,
+    dir: Option<String>,
+    env_id: &str,
+    cols: u16,
+    rows: u16,
+) -> Result<(PtyHandle, Box<dyn Read + Send>, Option<u32>), String> {
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut cmd = CommandBuilder::new(shell);
+    let shell_stem = std::path::Path::new(shell)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let is_pwsh = shell_stem == "powershell" || shell_stem == "pwsh";
+    if let Some(a) = args {
+        cmd.args(a);
+    } else if is_pwsh {
+        // Report the working directory (OSC 9;9) at every prompt so the pane
+        // can be reopened where it was. Wraps — rather than replaces — whatever
+        // prompt the profile set up (oh-my-posh etc.); the original runs first so
+        // it still sees the previous command's `$?`. No double quotes: they'd
+        // need escaping through the Windows command line.
+        cmd.args([
+            "-NoLogo",
+            "-NoExit",
+            "-Command",
+            "$global:__openTermPrompt = $function:prompt; function global:prompt { $out = & $global:__openTermPrompt; $loc = $executionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { Write-Host -NoNewline ([char]27 + ']9;9;' + $loc.ProviderPath + [char]7) }; $out }",
+        ]);
+    }
+    if shell_stem == "cmd" {
+        let prompt = std::env::var("PROMPT").unwrap_or_else(|_| "$P$G".to_string());
+        if !prompt.contains("]9;9;") {
+            cmd.env("PROMPT", format!("$E]9;9;$P$E\\{prompt}"));
+        }
+    }
+    if is_pwsh {
+        // Skips the startup update check and telemetry ping: less work before
+        // the first prompt.
+        if std::env::var_os("POWERSHELL_UPDATECHECK").is_none() {
+            cmd.env("POWERSHELL_UPDATECHECK", "Off");
+        }
+        if std::env::var_os("POWERSHELL_TELEMETRY_OPTOUT").is_none() {
+            cmd.env("POWERSHELL_TELEMETRY_OPTOUT", "1");
+        }
+    }
+    cmd.env("TERM", "xterm-256color");
+    for k in agent_host::PARENT_AGENT_ENV {
+        cmd.env_remove(k);
+    }
+    // Tags every agent hook fired from inside this pane with the pane's id.
+    for (k, v) in agent_hooks::pty_env(env_id) {
+        cmd.env(k, v);
+    }
+    // Lets a Codex in this pane attach to the shared app-server (live sync).
+    let (k, v) = codex_live::pty_env();
+    cmd.env(k, v);
+    if let Some(d) = dir {
+        cmd.cwd(d);
+    }
+
+    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+    drop(pair.slave);
+    let pid = child.process_id();
+    let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+    Ok((
+        PtyHandle {
+            master: pair.master,
+            writer,
+            child,
+        },
+        reader,
+        pid,
+    ))
+}
+
+fn start_reader(app: AppHandle, mut reader: Box<dyn Read + Send>, link: Arc<Mutex<ReaderLink>>) {
+    thread::spawn(move || {
+        let mut buf = [0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let mut l = link.lock().unwrap();
+                    if let Some(p) = l.pending.as_mut() {
+                        p.extend_from_slice(&buf[..n]);
+                        continue;
+                    }
+                    let data = base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
+                    let _ = app.emit("pty-output", PtyOutput { id: l.id.clone(), data });
+                }
+            }
+        }
+        let (id, was_spare) = {
+            let l = link.lock().unwrap();
+            (l.id.clone(), l.pending.is_some())
+        };
+        if was_spare {
+            // A spare that died before anyone adopted it: just free its slot.
+            if let Some(m) = app.try_state::<PtyManager>() {
+                let mut slot = m.1.lock().unwrap();
+                if slot.as_ref().is_some_and(|s| s.id == id) {
+                    *slot = None;
+                }
+            }
+            return;
+        }
+        if let Some(m) = app.try_state::<PtyManager>() {
+            m.0.lock().unwrap().remove(&id);
+        }
+        // Stop polling this shell's process tree; its recorded usage links stay
+        // so the pane keeps the spend history the exited agent produced.
+        usage::unregister_pty(&id);
+        agent_hooks::forget_pane(&id);
+        codex_live::codex_live_unbind(id.clone());
+        let _ = app.emit("pty-exit", PtyExit { id });
+    });
+}
+
+/// Starts a spare `shell` in `dir` after a short pause (so it doesn't compete
+/// with the shell that was just launched), replacing a spare for anywhere else.
+fn refill_spare(app: AppHandle, shell: String, dir: Option<String>, cols: u16, rows: u16) {
+    let gen = SPARE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(1500));
+        if SPARE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let Some(m) = app.try_state::<PtyManager>() else { return };
+        let old = {
+            let mut slot = m.1.lock().unwrap();
+            if slot
+                .as_ref()
+                .is_some_and(|s| s.shell.eq_ignore_ascii_case(&shell) && same_dir(&s.dir, &dir))
+            {
+                return;
+            }
+            slot.take()
+        };
+        if let Some(mut s) = old {
+            let _ = s.handle.child.kill();
+        }
+        let id = format!("__spare-{gen}");
+        let Ok((handle, reader, pid)) = open_shell(&shell, None, dir.clone(), &id, cols, rows) else {
+            return;
+        };
+        let link = Arc::new(Mutex::new(ReaderLink {
+            id: id.clone(),
+            pending: Some(Vec::new()),
+        }));
+        start_reader(app.clone(), reader, link.clone());
+        let mut slot = m.1.lock().unwrap();
+        if SPARE_GEN.load(Ordering::SeqCst) != gen || slot.is_some() {
+            drop(slot);
+            let mut h = handle;
+            let _ = h.child.kill();
+            return;
+        }
+        *slot = Some(Spare { shell, dir, id, pid, handle, link });
+    });
+}
+
+// Async: creating a pseudo console and a process takes tens of ms, and a sync
+// command would run on the main thread, stalling input in every pane.
+#[tauri::command(async)]
 fn spawn_pty(
     app: AppHandle,
     manager: State<'_, PtyManager>,
@@ -103,118 +327,77 @@ fn spawn_pty(
         }
     }
 
-    let pty_system = native_pty_system();
-    let pair = pty_system
-        .openpty(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        })
-        .map_err(|e| e.to_string())?;
+    let shell = normalize_shell(shell);
+    // A spare is kept for the session's own folder (the fallback every pane
+    // passes), which is where a split opens, not for wherever this pane was.
+    let spare_dir = resolve_dir(fallback_cwd.clone().or_else(|| cwd.clone()), None);
+    let dir = resolve_dir(cwd, fallback_cwd);
+    let plain = args.is_none();
 
-    let shell = if shell.trim().is_empty() {
-        "powershell.exe".to_string()
-    } else {
-        shell
-    };
-    let mut cmd = CommandBuilder::new(&shell);
-    let shell_stem = std::path::Path::new(&shell)
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    if let Some(a) = args {
-        cmd.args(a);
-    } else if shell_stem == "powershell" || shell_stem == "pwsh" {
-        // Report the working directory (OSC 9;9) at every prompt so the pane
-        // can be reopened where it was. Wraps — rather than replaces — whatever
-        // prompt the profile set up (oh-my-posh etc.); the original runs first so
-        // it still sees the previous command's `$?`. No double quotes: they'd
-        // need escaping through the Windows command line.
-        cmd.args([
-            "-NoExit",
-            "-Command",
-            "$global:__openTermPrompt = $function:prompt; function global:prompt { $out = & $global:__openTermPrompt; $loc = $executionContext.SessionState.Path.CurrentLocation; if ($loc.Provider.Name -eq 'FileSystem') { Write-Host -NoNewline ([char]27 + ']9;9;' + $loc.ProviderPath + [char]7) }; $out }",
-        ]);
-    }
-    if shell_stem == "cmd" {
-        let prompt = std::env::var("PROMPT").unwrap_or_else(|_| "$P$G".to_string());
-        if !prompt.contains("]9;9;") {
-            cmd.env("PROMPT", format!("$E]9;9;$P$E\\{prompt}"));
+    if plain {
+        let spare = {
+            let mut slot = manager.1.lock().unwrap();
+            if slot
+                .as_ref()
+                .is_some_and(|s| s.shell.eq_ignore_ascii_case(&shell) && same_dir(&s.dir, &dir))
+            {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(s) = spare {
+            agent_hooks::alias_pane(&s.id, &id);
+            let _ = s.handle.master.resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+            if let Some(pid) = s.pid {
+                usage::register_pty(id.clone(), pid, dir.clone());
+            }
+            manager.0.lock().unwrap().insert(id.clone(), s.handle);
+            {
+                let mut l = s.link.lock().unwrap();
+                l.id = id.clone();
+                if let Some(p) = l.pending.take() {
+                    if !p.is_empty() {
+                        let data = base64::engine::general_purpose::STANDARD.encode(&p);
+                        let _ = app.emit("pty-output", PtyOutput { id: id.clone(), data });
+                    }
+                }
+            }
+            refill_spare(app, shell, spare_dir, cols, rows);
+            return Ok(true);
         }
     }
-    cmd.env("TERM", "xterm-256color");
-    for k in agent_host::PARENT_AGENT_ENV {
-        cmd.env_remove(k);
-    }
-    // Tags every agent hook fired from inside this pane with the pane's id.
-    for (k, v) in agent_hooks::pty_env(&id) {
-        cmd.env(k, v);
-    }
-    // Lets a Codex in this pane attach to the shared app-server (live sync).
-    let (k, v) = codex_live::pty_env();
-    cmd.env(k, v);
-    let dir = [cwd, fallback_cwd]
-        .into_iter()
-        .flatten()
-        .find(|c| !c.trim().is_empty() && std::path::Path::new(c).is_dir())
-        .or_else(|| std::env::var("USERPROFILE").ok());
-    if let Some(d) = dir.clone() {
-        cmd.cwd(d);
-    }
 
-    let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-    drop(pair.slave);
+    let (handle, reader, pid) = open_shell(&shell, args, dir.clone(), &id, cols, rows)?;
 
     // Publish the shell's PID so usage accounting can walk its process tree and
     // spot which AI agent CLIs get launched inside this pane.
-    if let Some(pid) = child.process_id() {
-        usage::register_pty(id.clone(), pid, dir);
+    if let Some(pid) = pid {
+        usage::register_pty(id.clone(), pid, dir.clone());
     }
 
-    let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-    let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
-
-    manager.0.lock().unwrap().insert(
-        id.clone(),
-        PtyHandle {
-            master: pair.master,
-            writer,
-            child,
-        },
-    );
-
-    let reader_app = app.clone();
-    let reader_id = id.clone();
-    thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let data = base64::engine::general_purpose::STANDARD.encode(&buf[..n]);
-                    let _ = reader_app.emit(
-                        "pty-output",
-                        PtyOutput {
-                            id: reader_id.clone(),
-                            data,
-                        },
-                    );
-                }
-            }
-        }
-        if let Some(m) = reader_app.try_state::<PtyManager>() {
-            m.0.lock().unwrap().remove(&reader_id);
-        }
-        // Stop polling this shell's process tree; its recorded usage links stay
-        // so the pane keeps the spend history the exited agent produced.
-        usage::unregister_pty(&reader_id);
-        agent_hooks::forget_pane(&reader_id);
-        codex_live::codex_live_unbind(reader_id.clone());
-        let _ = reader_app.emit("pty-exit", PtyExit { id: reader_id });
-    });
+    manager.0.lock().unwrap().insert(id.clone(), handle);
+    let link = Arc::new(Mutex::new(ReaderLink {
+        id: id.clone(),
+        pending: None,
+    }));
+    start_reader(app.clone(), reader, link);
+    if plain {
+        refill_spare(app, shell, spare_dir, cols, rows);
+    }
 
     Ok(true)
+}
+
+/// Readies a spare shell for `cwd`, so the next split there opens instantly.
+#[tauri::command]
+fn prewarm_pty(app: AppHandle, shell: String, cwd: Option<String>, cols: u16, rows: u16) {
+    refill_spare(app, normalize_shell(shell), resolve_dir(cwd, None), cols, rows);
 }
 
 #[tauri::command]
@@ -232,7 +415,8 @@ fn write_pty(manager: State<'_, PtyManager>, id: String, data: String) -> Result
 /// Windows' executable lookup without starting the program. Standard agent
 /// install directories are checked separately because an app that was already
 /// open does not inherit user PATH changes made by an installer.
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 fn command_exists(command: String) -> bool {
     let command = command.trim();
     if command.is_empty()
@@ -295,7 +479,8 @@ fn resize_pty(manager: State<'_, PtyManager>, id: String, cols: u16, rows: u16) 
     Ok(())
 }
 
-#[tauri::command]
+// Async: closing a pseudo console can block, so keep it off the main thread.
+#[tauri::command(async)]
 fn kill_pty(manager: State<'_, PtyManager>, id: String) -> Result<(), String> {
     let handle = manager.0.lock().unwrap().remove(&id);
     if let Some(mut h) = handle {
@@ -747,7 +932,8 @@ fn describe_backup(path: &std::path::Path) -> Option<BackupInfo> {
 
 /// Every backup on disk, newest first. Ring slots that share a timestamp keep
 /// their slot order (slot 1 is the most recent of the two).
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 fn list_backups(app: AppHandle) -> Result<Vec<BackupInfo>, String> {
     let dir = backups_dir(&app)?;
     let mut out: Vec<BackupInfo> = fs::read_dir(&dir)
@@ -916,7 +1102,8 @@ struct DirListing {
     entries: Vec<FileEntry>,
 }
 
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 fn list_dir(path: Option<String>) -> Result<DirListing, String> {
     let dir = match path {
         Some(p) if !p.trim().is_empty() => std::path::PathBuf::from(p),
@@ -948,7 +1135,8 @@ fn list_dir(path: Option<String>) -> Result<DirListing, String> {
     })
 }
 
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 fn read_text_file(path: String) -> Result<String, String> {
     let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
     if meta.len() > 3_000_000 {
@@ -999,7 +1187,8 @@ fn save_attachment(name: String, data: String) -> Result<String, String> {
 /// Reads a whole file as base64, for previewing formats the frontend has to
 /// parse itself (Office documents). Media (images/video/PDF) goes through the
 /// asset protocol instead, so it streams rather than landing in memory.
-#[tauri::command]
+// Async: disk I/O stays off the main thread, which also carries input.
+#[tauri::command(async)]
 fn read_file_base64(path: String) -> Result<String, String> {
     let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
     if meta.len() > 64_000_000 {
@@ -1872,6 +2061,7 @@ fn main() {
                 install_activation_watcher();
                 usage::start_poller(app.handle());
                 dictation::host::start_focus_listener(app.handle().clone());
+                dictation::host::start_deliver_listener(app.handle().clone());
 
                 // Keep the window inside the monitor's real work area so its
                 // bottom edge doesn't slip behind the taskbar.
@@ -1920,6 +2110,7 @@ fn main() {
             agent_host::threads_index_save,
             agent_host::thread_git_branch,
             spawn_pty,
+            prewarm_pty,
             write_pty,
             command_exists,
             resize_pty,
@@ -2047,6 +2238,9 @@ fn main() {
                         let _ = h.child.kill();
                     }
                     map.clear();
+                    if let Some(mut s) = m.1.lock().unwrap().take() {
+                        let _ = s.handle.child.kill();
+                    }
                 }
             }
         });

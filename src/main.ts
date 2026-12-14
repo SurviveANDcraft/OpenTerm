@@ -74,7 +74,7 @@ import {
 import { applyFold, applyZoom, renderSession, setFoldGapHandler, syncSizes } from "./layout";
 import { listen } from "@tauri-apps/api/event";
 import { pasteText } from "./clipboard";
-import { onPtyExit, onPtyOutput, paneLastSession, paneLiveSession, writePty } from "./pty";
+import { onPtyExit, onPtyOutput, paneLastSession, paneLiveSession, prewarmPty, writePty } from "./pty";
 import {
   feedPaneOutput,
   isPaneErrored,
@@ -1873,6 +1873,14 @@ async function resumeCommandFor(paneId: string, lastCommand: string, force = fal
   return applyResumePreference(lastCommand, resume);
 }
 
+/** A brief focus-pull as a new pane arrives. Opacity and blur only: a scale
+ *  would shrink the box xterm measures to pick its columns. */
+function animatePaneIn(p: PaneTerm): void {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  p.el.classList.add("pane-enter");
+  p.el.addEventListener("animationend", () => p.el.classList.remove("pane-enter"), { once: true });
+}
+
 function createPaneTerm(id: string, customName?: string): PaneTerm {
   const p = new PaneTerm(id, store.state.settings, paneHandlers());
   if (customName) p.setCustomName(customName);
@@ -2243,7 +2251,11 @@ function setActiveSession(id: string): void {
     requestAnimationFrame(() => {
       fitSessionSoon(s);
       syncAllBrowsers();
-      focusPane(focusedPane.get(s.id) ?? collectLeaves(s.tree)[0]);
+      const paneId = focusedPane.get(s.id) ?? collectLeaves(s.tree)[0];
+      focusPane(paneId);
+      // The next split in this session can adopt a shell already running here.
+      const term = panes.get(paneId)?.term;
+      if (term) void prewarmPty(store.state.settings.shell, s.cwd ?? null, term.cols, term.rows).catch(() => {});
     });
   }
   // Hide docked windows of the session we just left; show/reposition the new one.
@@ -2450,7 +2462,7 @@ function splitPane(paneId: string, dir: Dir, duplicate = false): string | null {
   const session = sessionOfPane(paneId);
   if (!session) return null;
   const newId = uid();
-  createPaneTerm(newId);
+  animatePaneIn(createPaneTerm(newId));
   session.tree = splitLeaf(session.tree, paneId, dir, newId);
   if (duplicate) duplicateInto(session, paneId, newId);
   session.zoomed = null;
@@ -4389,6 +4401,20 @@ void listen<string>("dictation-focus-pane", (e) => {
   if (store.state.activeSessionId !== session.id) setActiveSession(session.id);
   focusPane(paneId);
   requestAnimationFrame(() => focusPane(paneId));
+});
+
+/** A transcript dictated into a pane, delivered straight to it: typed as a
+ *  paste (so agent CLIs see one paste, not keystrokes), with Enter after it
+ *  when the recording was ended with Enter. Focus stays wherever the user
+ *  went in the meantime, inside OpenTerm or out. */
+void listen<{ pane: string; text: string; submit: boolean }>("dictation-deliver", (e) => {
+  const { pane, text, submit } = e.payload;
+  const p = panes.get(pane);
+  if (!p) return;
+  p.term.paste(text);
+  // Let the paste land first: an Enter inside the paste burst would be read
+  // as a newline rather than "send".
+  if (submit) setTimeout(() => p.term.input("\r"), 250);
 });
 
 window.addEventListener("resize", () => {
