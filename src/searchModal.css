@@ -107,12 +107,12 @@
   transform: translate(-50%, -50%) rotate(0deg);
   background-image: conic-gradient(
     from 0deg,
-    var(--bg-app) 0%,
+    var(--bg-app-solid) 0%,
     #2a1f6e 8%,
-    var(--bg-app) 16%,
-    var(--bg-app) 50%,
+    var(--bg-app-solid) 16%,
+    var(--bg-app-solid) 50%,
     #6e1b60 62%,
-    var(--bg-app) 70%
+    var(--bg-app-solid) 70%
   );
   animation: search-glow-spin 4s linear infinite;
   animation-play-state: paused;

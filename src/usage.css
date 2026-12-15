@@ -175,7 +175,7 @@
 
 .usage-tile-accent {
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  background: linear-gradient(180deg, var(--accent-dim), var(--bg-app) 70%);
+  background: linear-gradient(180deg, var(--accent-dim), var(--bg-app-solid) 70%);
 }
 
 .usage-tile-value {

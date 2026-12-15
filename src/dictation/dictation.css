@@ -112,8 +112,8 @@
   border-radius: 11px;
   corner-shape: var(--corner-shape, superellipse(1.6));
   background:
-    radial-gradient(120% 90% at 20% 10%, color-mix(in srgb, var(--accent) 22%, var(--bg-app)), transparent 60%),
-    linear-gradient(160deg, var(--bg-raised), var(--bg-app));
+    radial-gradient(120% 90% at 20% 10%, color-mix(in srgb, var(--accent) 22%, var(--bg-app-solid)), transparent 60%),
+    linear-gradient(160deg, var(--bg-raised), var(--bg-app-solid));
   box-shadow: inset 0 0 0 1px var(--hairline);
   touch-action: none;
   user-select: none;
@@ -155,7 +155,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: color-mix(in srgb, var(--bg-app) 82%, transparent);
+  background: color-mix(in srgb, var(--bg-app-solid) 82%, transparent);
   border-top: 1px solid var(--hairline);
 }
 

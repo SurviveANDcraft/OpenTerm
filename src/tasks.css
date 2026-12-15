@@ -728,7 +728,7 @@
 .tasks-status-pill.tasks-status-done {
   border-color: var(--success);
   background: var(--success);
-  color: var(--bg-app);
+  color: var(--bg-app-solid);
 }
 
 .tasks-row-title {
@@ -1337,7 +1337,7 @@
 .tasks-subtask-row.done .tasks-subtask-check {
   border-color: var(--success);
   background: var(--success);
-  color: var(--bg-app);
+  color: var(--bg-app-solid);
 }
 
 .tasks-subtask-title {
