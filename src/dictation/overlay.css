@@ -282,6 +282,214 @@
   text-shadow: 0 1px 3px color-mix(in srgb, var(--bg-raised) 80%, transparent);
 }
 
+/* ---------- live text ----------
+   One line of your words. The capsule grows with them, then they glide left
+   and dissolve into a frosted edge. New words surface out of a soft blur;
+   corrections refocus in place; older words recede so the eye rests on the
+   newest. */
+
+@property --dp-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.dp-mini,
+.dp-live {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: none;
+}
+
+.dp-live-on .dp-mini,
+.dp-live-on .dp-live {
+  display: block;
+}
+
+.dp-live-on .dp-bars,
+.dp-live-on .dp-timer {
+  display: none;
+}
+
+.dp-mini {
+  transition: opacity 180ms ease-out;
+}
+
+.dp-live {
+  height: 26px;
+  overflow: hidden;
+  --dp-fade: 0px;
+  /* Words leave through a long, eased fade on the left; a hairline one on the
+     right keeps the newest letter from touching the edge. */
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 0.35) calc(var(--dp-fade) * 0.35),
+    #000 var(--dp-fade),
+    #000 calc(100% - 4px),
+    transparent 100%
+  );
+  transition:
+    --dp-fade 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms ease-out,
+    filter 260ms ease-out;
+}
+
+.dp-live-over .dp-live {
+  --dp-fade: 46px;
+}
+
+.dp-live-track {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  height: 26px;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 450;
+  letter-spacing: -0.003em;
+  font-feature-settings: "kern", "calt";
+  color: var(--text);
+  will-change: transform;
+  transition: opacity 420ms ease-out;
+}
+
+.dp-w {
+  display: inline-block;
+  margin-right: 0.27em;
+  animation: dp-word-in 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition: color 900ms ease-out;
+}
+
+/* Receding: older words keep their shape but step back. */
+.dp-w-old {
+  color: color-mix(in srgb, var(--text) 56%, transparent);
+}
+
+/* A word the model corrected: a quick refocus where it stands. */
+.dp-w-fix {
+  animation: dp-word-fix 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes dp-word-in {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(5px) scale(0.97);
+  }
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+@keyframes dp-word-fix {
+  from {
+    opacity: 0.35;
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+/* Where you'll speak next: breathes with your voice (opacity from script). */
+.dp-caret {
+  flex: none;
+  width: 2px;
+  height: 15px;
+  margin-left: 1px;
+  border-radius: 1px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+  opacity: 0;
+  transition: opacity 120ms linear;
+}
+
+/* The frosted exit: the line blurs a little as it reaches the left edge,
+   with a faint sheen, like glass the words slide under. */
+.dp-live-glass {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 58px;
+  pointer-events: none;
+  backdrop-filter: blur(1.6px);
+  background: linear-gradient(to right, color-mix(in srgb, var(--text) 7%, transparent), transparent 70%);
+  mask-image: linear-gradient(to right, #000 20%, transparent);
+  opacity: 0;
+  transition: opacity 420ms ease-out;
+}
+
+.dp-live-over .dp-live-glass {
+  opacity: 1;
+}
+
+.dp-live-ph {
+  position: absolute;
+  left: 0;
+  top: 0;
+  line-height: 26px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--text) 38%, transparent) 0%,
+      color-mix(in srgb, var(--text) 38%, transparent) 35%,
+      var(--text) 50%,
+      color-mix(in srgb, var(--text) 38%, transparent) 65%,
+      color-mix(in srgb, var(--text) 38%, transparent) 100%
+    )
+    0 0 / 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: dp-ph 2.2s linear infinite;
+  transition:
+    opacity 200ms ease-out,
+    transform 300ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@keyframes dp-ph {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.dp-live-has .dp-live-ph {
+  opacity: 0;
+  transform: translateX(-6px);
+  animation: none;
+}
+
+/* Making the final text: the line steps back under the sweep. */
+.dp-live-on.dp-thinking .dp-live-track {
+  opacity: 0.5;
+}
+
+/* Done or a notice: the line blurs away as the capsule turns into the label. */
+.dp-live-on.dp-show-label .dp-live {
+  opacity: 0;
+  filter: blur(6px);
+}
+
+.dp-live-on.dp-show-label .dp-mini {
+  opacity: 0;
+}
+
 /* ---------- screen glow ---------- */
 
 .dg-edge {
@@ -340,5 +548,20 @@
   .dp-bars,
   .dp-label {
     transition: opacity 180ms ease-out;
+  }
+  .dp-w,
+  .dp-w-fix {
+    animation: dp-fade-in 180ms ease-out both;
+  }
+  .dp-live-ph {
+    animation: none;
+    color: var(--text-dim);
+    background: none;
+  }
+}
+
+@keyframes dp-fade-in {
+  from {
+    opacity: 0;
   }
 }

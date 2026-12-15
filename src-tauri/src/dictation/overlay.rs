@@ -153,6 +153,22 @@ pub fn send_levels(levels: &[u8]) {
     }
 }
 
+/// A chunk of the recording for the live transcript. Behind a 2-byte tag, so
+/// its length is even and it never reads as a level frame (25 bytes).
+pub fn send_pcm(samples: &[i16]) {
+    let g = shared().lock().unwrap_or_else(|e| e.into_inner());
+    if g.levels_to != Some(PILL) {
+        return;
+    }
+    let Some(ch) = g.channels.get(PILL) else { return };
+    let mut bytes = Vec::with_capacity(samples.len() * 2 + 2);
+    bytes.extend_from_slice(&[0xA5, 0x5A]);
+    for s in samples {
+        bytes.extend_from_slice(&s.to_le_bytes());
+    }
+    let _ = ch.send(InvokeResponseBody::Raw(bytes));
+}
+
 pub fn set_theme(vars: &HashMap<String, String>) {
     let msg = serde_json::json!({ "t": "theme", "vars": vars });
     let labels: Vec<String> = {
@@ -270,7 +286,7 @@ fn pill_anchor(position: &str) -> serde_json::Value {
 }
 
 /// Shows the chosen style and starts the listening state.
-pub fn begin(style: &str, position: &str, hint: bool, max_seconds: u32) {
+pub fn begin(style: &str, position: &str, hint: bool, max_seconds: u32, live: bool) {
     set_clickable(false, ClickAction::None);
     let glow = style == "glow";
     let label = if glow { GLOW } else { PILL };
@@ -283,6 +299,7 @@ pub fn begin(style: &str, position: &str, hint: bool, max_seconds: u32) {
     }
     let msg = serde_json::json!({
         "t": "begin", "seq": seq, "anchor": pill_anchor(position), "hint": hint && !glow, "maxSeconds": max_seconds,
+        "live": live && !glow,
     });
     send_json(label, &msg);
     if glow {
@@ -404,7 +421,7 @@ pub fn preview(style: &str, position: &str) {
     let glow = style == "glow";
     let label = if glow { GLOW } else { PILL };
     let seq = bump(label);
-    send_json(label, &serde_json::json!({ "t": "preview", "seq": seq, "anchor": pill_anchor(position) }));
+    send_json(label, &serde_json::json!({ "t": "preview", "seq": seq, "anchor": pill_anchor(position), "live": style == "live" }));
     if glow {
         hide(PILL);
         let (_, mon, _) = active_monitor();
@@ -436,6 +453,24 @@ pub fn overlay_finished(window: WebviewWindow, seq: u64) {
         hide(PILL);
     } else {
         hide(GLOW);
+    }
+}
+
+/// One line from the overlay about the live transcript (drops, retries), kept
+/// in `dictation/live.log` so a fallback to the waves can be explained later.
+#[tauri::command]
+pub fn overlay_log(line: String) {
+    use std::io::Write;
+    let Some(app) = app().get() else { return };
+    let Some(dir) = super::data_dir(app) else { return };
+    let path = dir.join("live.log");
+    // Small and recent: start over past 256 KB.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{} {}", crate::rfc3339_utc(secs as i64), line.chars().take(500).collect::<String>());
     }
 }
 

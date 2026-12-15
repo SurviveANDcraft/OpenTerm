@@ -20,6 +20,12 @@ pub const BANDS: usize = 24;
 /// 24 band levels + 1 overall RMS, each 0..=255.
 pub type Levels = [u8; BANDS + 1];
 pub type LevelSink = Box<dyn FnMut(&Levels) + Send>;
+/// Receives the recording as it's made, 16 kHz mono i16, about every
+/// `PCM_CHUNK` samples (the live transcript streams it out).
+pub type PcmSink = Box<dyn FnMut(&[i16]) + Send>;
+
+/// 100 ms: small enough to feel live, large enough not to flood the channel.
+const PCM_CHUNK: usize = RATE / 10;
 
 const FFT_LEN: usize = 512;
 const LEVEL_INTERVAL: Duration = Duration::from_micros(16_667);
@@ -61,11 +67,12 @@ impl Capture {
         device: Option<String>,
         keep_secs: usize,
         sink: LevelSink,
+        pcm: Option<PcmSink>,
         on_error: Box<dyn FnOnce(CaptureError) + Send>,
     ) -> Capture {
         let (stop, stop_rx) = mpsc::channel();
         let join = thread::spawn(move || {
-            let res = run(device, keep_secs, sink, stop_rx);
+            let res = run(device, keep_secs, sink, pcm, stop_rx);
             if let Err(e) = &res {
                 on_error(e.clone());
             }
@@ -126,6 +133,7 @@ fn run(
     device_name: Option<String>,
     keep_secs: usize,
     mut sink: LevelSink,
+    mut pcm: Option<PcmSink>,
     stop: Receiver<()>,
 ) -> Result<Recording, CaptureError> {
     if mic_blocked_by_privacy() {
@@ -203,6 +211,7 @@ fn run(
     let mut analyzer = Analyzer::new();
     let mut peak_rms = 0f32;
     let mut last_emit = Instant::now();
+    let mut sent = 0usize;
 
     let push = |chunk: &[f32], samples: &mut Vec<i16>| {
         samples.extend(chunk.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0) as i16));
@@ -253,6 +262,16 @@ fn run(
                     if let Ok((_, n)) = r.process_partial_into_buffer(rest, &mut out_buf, None) {
                         push(&out_buf[0][..n], &mut samples);
                     }
+                }
+            }
+        }
+
+        // Streamed only while recording for keeps (a meter drains its buffer).
+        if keep {
+            if let Some(out) = pcm.as_mut() {
+                if samples.len() - sent >= PCM_CHUNK || (stopping && samples.len() > sent) {
+                    out(&samples[sent..]);
+                    sent = samples.len();
                 }
             }
         }

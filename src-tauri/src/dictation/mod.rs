@@ -289,7 +289,9 @@ pub fn run_agent(mut context: tauri::Context<Wry>) {
         .invoke_handler(tauri::generate_handler![
             overlay::overlay_attach,
             overlay::overlay_finished,
-            overlay::overlay_click
+            overlay::overlay_click,
+            overlay::overlay_log,
+            crate::secrets::commands::gemini_live_token
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -665,10 +667,14 @@ impl Agent {
         let tx = self.tx.clone();
         // Pre-size for up to 5 minutes (about 9.6 MB); longer recordings grow it.
         let keep = self.s().max_seconds.clamp(60, 300) as usize;
+        // Live text needs a Gemini key; without one the pill shows its waves.
+        let live = self.s().style == "live" && self.vault.get(crate::secrets::Secret::Gemini).is_some_and(|k| !k.trim().is_empty());
+        let pcm: Option<audio::PcmSink> = if live { Some(Box::new(|s: &[i16]| overlay::send_pcm(s))) } else { None };
         let capture = Capture::start(
             self.s().mic_device_id.clone(),
             keep,
             Box::new(|lv| overlay::send_levels(lv)),
+            pcm,
             Box::new(move |e| {
                 let _ = tx.send(Msg::CaptureFailed(e));
             }),
@@ -677,7 +683,7 @@ impl Agent {
         // The overlay shows on key-down; only the start sound waits for the
         // arm delay, so Ctrl+Win+D and friends stay silent.
         let pill = self.s().style != "glow";
-        overlay::begin(&self.s().style, &self.s().position, pill && self.hints_shown < 3, self.s().max_seconds.clamp(60, 900));
+        overlay::begin(&self.s().style, &self.s().position, pill && self.hints_shown < 3, self.s().max_seconds.clamp(60, 900), live);
         if self.arm_delay().is_zero() {
             self.enter_recording();
         }

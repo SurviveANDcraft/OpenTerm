@@ -33,7 +33,7 @@ export function anchorOf(p: DictationPosition): Anchor {
 }
 
 export interface SimulatorOptions {
-  style(): "pill" | "glow";
+  style(): "pill" | "glow" | "live";
   position(): DictationPosition;
   onPosition(p: DictationPosition): void;
   onShowOnScreen(): void;
@@ -127,7 +127,7 @@ export function createSimulator(opts: SimulatorOptions) {
       glow.demo({ seq, listen: 2.2, think: 1.2, loop: true });
     } else {
       glow.hideNow();
-      pill.demo({ seq, anchor: anchorOf(opts.position()), listen: 2.2, think: 1.1, loop: true });
+      pill.demo({ seq, anchor: anchorOf(opts.position()), listen: 2.2, think: 1.1, loop: true, live: style === "live" });
     }
   }
 
@@ -156,7 +156,7 @@ export function createSimulator(opts: SimulatorOptions) {
     return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
   };
   screen.addEventListener("pointerdown", (e) => {
-    if (style !== "pill" || !pill.visible || e.button !== 0) return;
+    if (style === "glow" || !pill.visible || e.button !== 0) return;
     const p = toVirtual(e);
     const c = pill.center;
     if (Math.abs(p.x - c.x) > c.w / 2 + 10 || Math.abs(p.y - c.y) > 32) return;
@@ -210,7 +210,11 @@ export function createSimulator(opts: SimulatorOptions) {
       const nextStyle = opts.style();
       el.classList.toggle("glow", nextStyle === "glow");
       hint.textContent =
-        nextStyle === "pill" ? "Drag the pill to where you want it." : "The edges of your screen light up as you speak.";
+        nextStyle === "glow"
+          ? "The edges of your screen light up as you speak."
+          : nextStyle === "live"
+            ? "Your words appear as you speak. Drag it to where you want it."
+            : "Drag the pill to where you want it.";
       placeAnchors();
       if (nextStyle !== style) {
         style = nextStyle;

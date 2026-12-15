@@ -268,6 +268,7 @@ pub fn dictation_meter_start(device: Option<String>, channel: Channel<InvokeResp
         Box::new(move |lv| {
             let _ = channel.send(InvokeResponseBody::Raw(lv.to_vec()));
         }),
+        None,
         Box::new(move |e| {
             let error = match e {
                 CaptureError::Blocked => "blocked",

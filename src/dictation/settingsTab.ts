@@ -909,14 +909,37 @@ export function createDictationTab(ctx: DictationTabContext) {
     const s = d();
     const styles = el("div", "dict-style-cards");
     styles.setAttribute("role", "radiogroup");
-    for (const [value, label] of [["pill", "Pill"], ["glow", "Screen glow"]] as ["pill" | "glow", string][]) {
+    const liveNote = el("p", "field-desc dict-live-note");
+    const noteLive = () => {
+      liveNote.hidden = d().style !== "live";
+      liveNote.textContent = hasSecret("gemini")
+        ? "Shows your words as you speak, using your Gemini key. The text that gets pasted still comes from your dictation model."
+        : "Needs a Gemini API key (Settings, AI, Voice assistant). Until then this style shows the waveform.";
+      liveNote.classList.toggle("dict-live-warn", !hasSecret("gemini"));
+    };
+    noteLive();
+    for (const [value, label] of [
+      ["pill", "Pill"],
+      ["live", "Live text"],
+      ["glow", "Screen glow"],
+    ] as ["pill" | "glow" | "live", string][]) {
       const card = el("button", `dict-style-card dict-style-${value}`);
       card.type = "button";
       card.setAttribute("role", "radio");
       card.setAttribute("aria-checked", String(s.style === value));
       card.classList.toggle("selected", s.style === value);
       const art = el("span", "dict-style-art");
-      art.appendChild(el("span", "dict-style-mark"));
+      const mark = el("span", "dict-style-mark");
+      if (value === "live") {
+        // A tiny pill with a few words in it, fading out to the left.
+        mark.appendChild(el("span", "dict-style-bars"));
+        for (const w of [16, 10, 13, 7]) {
+          const word = el("span", "dict-style-word");
+          word.style.width = `${w}px`;
+          mark.appendChild(word);
+        }
+      }
+      art.appendChild(mark);
       card.append(art, el("span", "dict-style-name", label));
       card.addEventListener("click", () => {
         if (s.style === value) return;
@@ -927,10 +950,13 @@ export function createDictationTab(ctx: DictationTabContext) {
           other.setAttribute("aria-checked", String(on));
         }
         simulator.sync();
+        noteLive();
         ctx.markDirty();
       });
       styles.appendChild(card);
     }
+    const styleWrap = el("div", "control-stack");
+    styleWrap.append(styles, liveNote);
 
     const soundWrap = el("div", "dict-sound");
     const hear = iconButton(ICON.play, "Hear the start sound", () => void invoke("dictation_play_sound"));
@@ -944,7 +970,7 @@ export function createDictationTab(ctx: DictationTabContext) {
     );
 
     return ui.section("Look & sound", null, [
-      ui.field("Style", styles, { stack: true, keywords: "pill glow overlay appearance" }),
+      ui.field("Style", styleWrap, { stack: true, keywords: "pill glow live text transcript overlay appearance" }),
       ui.field("Start sound", soundWrap, { desc: "A soft cue when dictation starts and stops.", keywords: "sound audio cue chime" }),
     ], { keywords: "look sound style" });
   }

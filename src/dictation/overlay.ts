@@ -21,6 +21,21 @@ const BAR_W = 3;
 const BAR_GAP = 3;
 const MAX_BAR = 26;
 const BARS_CANVAS_W = 150;
+/** Live text: the capsule grows with the words from here… */
+const LIVE_MIN_W = 188;
+/** …to here, then the words glide left. */
+const LIVE_MAX_W = 384;
+/** Text starts after the mini waveform and ends this far from the right edge. */
+const LIVE_PAD_L = 42;
+const LIVE_PAD_R = 14;
+/** Clear room after the newest letter, before the lane's right-edge fade. */
+const LIVE_END = 6;
+/** Room the 10 second countdown takes at the right while live. */
+const LIVE_RING = 22;
+/** The newest words stay bright; older ones recede as they travel left. */
+const LIVE_BRIGHT_WORDS = 6;
+const MINI_BARS = 5;
+const MINI = 24;
 /** Room around the capsule for the rim's glow (matches .dp-rim offsets). */
 const RIM_PAD = 14;
 const TAU = Math.PI * 2;
@@ -136,7 +151,28 @@ function capsule(className: string, parent: HTMLElement) {
   };
 }
 
-type Script = { t: number; listen: number; think: number; loop: boolean; phase: number };
+type Script = { t: number; listen: number; think: number; loop: boolean; phase: number; said: number };
+
+/** What the preview "hears": utterances arrive whole and growing, then settle. */
+const DEMO_SPEECH: [number, string][] = (() => {
+  const out: [number, string][] = [];
+  let t = 0.2;
+  for (const line of ["Okay, let's ship the live transcript today.", "It feels really smooth."]) {
+    const words = line.split(" ");
+    for (let i = 1; i <= words.length; i++) {
+      out.push([t, words.slice(0, i).join(" ")]);
+      t += 0.16 + (i % 3 === 0 ? 0.06 : 0);
+    }
+    out.push([t + 0.12, "\u0000" + line]);
+    t += 0.34;
+  }
+  return out;
+})();
+const DEMO_LISTEN = DEMO_SPEECH[DEMO_SPEECH.length - 1][0] + 0.45;
+
+/** Words compared loosely: "Okay," and "okay" are the same word heard twice. */
+const loose = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, "");
+const splitWords = (t: string) => t.trim().split(/\s+/).filter(Boolean);
 
 type PillMode = "idle" | "listening" | "thinking" | "done" | "notice" | "exit";
 
@@ -164,6 +200,20 @@ export class PillRenderer {
   private check: HTMLCanvasElement;
   private checkCtx: CanvasRenderingContext2D;
   private hint: HTMLDivElement;
+  private clip: HTMLDivElement;
+  private mini: HTMLCanvasElement;
+  private miniCtx: CanvasRenderingContext2D;
+  private miniCur = new Float32Array(MINI_BARS);
+  private lane: HTMLDivElement;
+  private track: HTMLDivElement;
+  private caret: HTMLSpanElement;
+  private live = false;
+  private words: HTMLSpanElement[] = [];
+  /** Words of utterances the model has settled; the rest may still change. */
+  private settled = 0;
+  private trackW = 0;
+  private laneW = -1;
+  private scroll = new Spring(0, 150, 24.5);
   private rim: HTMLCanvasElement;
   private rimCtx: CanvasRenderingContext2D;
   private rimCap = 0;
@@ -219,7 +269,8 @@ export class PillRenderer {
     this.rimCtx = this.rim.getContext("2d")!;
     this.ensureRim(TIMER_W + 80);
     this.ring = capsule("dp-ring", this.pill);
-    div("dp-sweep", div("dp-clip", this.pill));
+    this.clip = div("dp-clip", this.pill);
+    div("dp-sweep", this.clip);
     this.dot = div("dp-dot", this.el);
     this.content = div("dp-content", this.el);
     this.bars = document.createElement("canvas");
@@ -235,6 +286,17 @@ export class PillRenderer {
     this.checkCtx = sizeCanvas(this.check, 18, 18);
     this.content.prepend(this.bars);
     this.content.append(this.ringCanvas, this.check);
+    this.mini = document.createElement("canvas");
+    this.mini.className = "dp-mini";
+    this.miniCtx = sizeCanvas(this.mini, MINI, MINI);
+    this.lane = div("dp-live", this.content);
+    div("dp-live-ph", this.lane).textContent = "Listening";
+    this.track = div("dp-live-track", this.lane);
+    this.caret = document.createElement("span");
+    this.caret.className = "dp-caret";
+    this.track.appendChild(this.caret);
+    div("dp-live-glass", this.lane);
+    this.content.prepend(this.mini);
     this.hint = div("dp-hint", this.el);
     this.hint.textContent = "Enter to send · Esc to cancel";
     this.pill.addEventListener("click", () => {
@@ -327,6 +389,133 @@ export class PillRenderer {
     this.opacity = 1;
     this.el.classList.remove("dp-error", "dp-clickable", "dp-show-label", "dp-show-timer", "dp-thinking", "dp-countdown-on");
     this.label.textContent = "";
+    this.setLive(false);
+  }
+
+  private setLive(on: boolean): void {
+    this.live = on;
+    for (const w of this.words) w.remove();
+    this.words = [];
+    this.settled = 0;
+    this.trackW = 0;
+    this.laneW = -1;
+    this.scroll.snap(0);
+    this.miniCur.fill(0);
+    this.track.style.transform = "";
+    this.lane.style.width = "";
+    this.ringCanvas.style.left = "";
+    this.clip.style.width = "";
+    this.el.classList.remove("dp-live-has", "dp-live-over");
+    this.el.classList.toggle("dp-live-on", on);
+  }
+
+  /** The utterance being spoken, whole, as heard so far. */
+  liveInterim(text: string): void {
+    this.utterance(splitWords(text), false);
+  }
+
+  /** That utterance, settled. */
+  liveFinal(text: string): void {
+    this.utterance(splitWords(text), true);
+  }
+
+  /** The transcript restarted (a redial): the open utterance is over, so
+   *  what's on screen stays and new words follow it. */
+  liveBreak(): void {
+    this.settled = this.words.length;
+  }
+
+  /** No transcript after all: back to the waves and the timer. */
+  liveFallback(): void {
+    if (!this.live || this.mode !== "listening") return;
+    this.setLive(false);
+    this.timerShown = true;
+    this.el.classList.add("dp-show-timer");
+    this.W.target = TIMER_W;
+    this.kick();
+  }
+
+  /** Lines the current utterance's words up with what was just heard: words
+   *  heard the same stay put, corrected ones refocus in place, new ones
+   *  surface at the end. */
+  private utterance(next: string[], final: boolean): void {
+    if (!this.live || (this.mode !== "listening" && this.mode !== "thinking")) return;
+    // Now and then a new utterance starts by repeating the end of the last
+    // one; two or more matching words are that echo, not new speech.
+    for (let k = Math.min(6, next.length, this.settled); k >= 2; k--) {
+      let echo = true;
+      for (let i = 0; i < k && echo; i++) echo = loose(next[i]) === loose(this.words[this.settled - k + i].textContent ?? "");
+      if (echo) {
+        next = next.slice(k);
+        break;
+      }
+    }
+    const cur = this.words.slice(this.settled);
+    let i = 0;
+    let fresh = 0;
+    for (; i < next.length; i++) {
+      const word = next[i];
+      const span = cur[i];
+      if (span) {
+        if (span.textContent === word) continue;
+        const same = loose(span.textContent ?? "") === loose(word);
+        span.textContent = word;
+        if (!same && !this.reduced) {
+          span.classList.remove("dp-w-fix");
+          void span.offsetWidth;
+          span.classList.add("dp-w-fix");
+        }
+        continue;
+      }
+      const w = document.createElement("span");
+      w.className = "dp-w";
+      w.textContent = word;
+      w.style.animationDelay = `${Math.min(fresh, 4) * 38}ms`;
+      fresh++;
+      this.track.insertBefore(w, this.caret);
+      this.words.push(w);
+    }
+    // The model took words back.
+    for (let j = cur.length - 1; j >= next.length; j--) {
+      cur[j].remove();
+      this.words.splice(this.settled + j, 1);
+    }
+    if (final) this.settled = this.words.length;
+    this.prune();
+    this.el.classList.toggle("dp-live-has", this.words.length > 0);
+    this.trackW = this.track.offsetWidth;
+    this.relayout();
+    // Older words recede only once the line runs out of room: a short line
+    // reads as one thought.
+    const over = this.el.classList.contains("dp-live-over");
+    for (let k = 0; k < this.words.length; k++) this.words[k].classList.toggle("dp-w-old", over && k < this.words.length - LIVE_BRIGHT_WORDS);
+    this.kick();
+  }
+
+  /** A long dictation keeps only its recent words in the line. */
+  private prune(): void {
+    const drop = this.words.length > 140 ? Math.min(60, this.settled) : 0;
+    if (!drop) return;
+    const gone = this.words[drop].offsetLeft - this.words[0].offsetLeft;
+    for (const w of this.words.splice(0, drop)) w.remove();
+    this.settled -= drop;
+    this.scroll.value += gone;
+    this.scroll.target += gone;
+  }
+
+  /** Width and scroll targets from the words: the capsule grows with them up
+   *  to its widest, then the line glides left to keep the newest in view. */
+  private relayout(): void {
+    if (!this.live) return;
+    const ring = this.el.classList.contains("dp-countdown-on") ? LIVE_RING : 0;
+    if (this.mode === "listening" && this.words.length) {
+      this.W.target = clamp(LIVE_PAD_L + this.trackW + LIVE_END + LIVE_PAD_R + ring, LIVE_MIN_W, LIVE_MAX_W);
+    }
+    const lane = this.W.target - LIVE_PAD_L - LIVE_PAD_R - ring;
+    const over = this.trackW + LIVE_END > lane + 0.5;
+    this.scroll.target = over ? lane - LIVE_END - this.trackW : 0;
+    if (this.reduced) this.scroll.snap(this.scroll.target);
+    this.el.classList.toggle("dp-live-over", over);
   }
 
   private appear(): void {
@@ -342,7 +531,7 @@ export class PillRenderer {
     }
   }
 
-  begin(o: { seq: number; anchor: Anchor; hint: boolean; maxSeconds: number }): void {
+  begin(o: { seq: number; anchor: Anchor; hint: boolean; maxSeconds: number; live?: boolean }): void {
     this.script = null;
     this.seq = o.seq;
     this.resetVisuals();
@@ -352,8 +541,15 @@ export class PillRenderer {
     this.appear();
     this.timerShown = true;
     this.timer.textContent = "0:00";
-    this.el.classList.add("dp-show-timer");
-    this.W.snap(TIMER_W);
+    if (o.live) {
+      // Live text: no elapsed timer (the words are the progress), only the
+      // countdown near the limit.
+      this.setLive(true);
+      this.W.snap(LIVE_MIN_W);
+    } else {
+      this.el.classList.add("dp-show-timer");
+      this.W.snap(TIMER_W);
+    }
     if (!this.opts.embedded || !this.dragging) this.setAnchor(o.anchor);
     this.enter("listening");
     this.kick();
@@ -368,7 +564,9 @@ export class PillRenderer {
       this.enter("thinking");
       this.el.classList.add("dp-thinking");
       this.el.classList.remove("dp-show-timer", "dp-countdown-on");
-      this.W.target = REST_W;
+      // Live text stays where it is while the final text is made.
+      if (!this.live || !this.words.length) this.W.target = REST_W;
+      else this.relayout();
     }
     this.polishing = polishing;
     this.kick();
@@ -381,7 +579,8 @@ export class PillRenderer {
     if (!text) {
       this.el.classList.remove("dp-show-label");
       this.label.textContent = "";
-      this.W.target = REST_W;
+      if (!this.live || !this.words.length) this.W.target = REST_W;
+      else this.relayout();
       return;
     }
     this.setLabel(text, false);
@@ -451,9 +650,10 @@ export class PillRenderer {
   }
 
   /** Scripted run through listening, thinking and done ("Show on screen" and the simulator). */
-  demo(o: { seq: number; anchor: Anchor; listen: number; think: number; loop: boolean }): void {
-    this.begin({ seq: o.seq, anchor: o.anchor, hint: false, maxSeconds: 300 });
-    this.script = { t: 0, listen: o.listen, think: o.think, loop: o.loop, phase: 0 };
+  demo(o: { seq: number; anchor: Anchor; listen: number; think: number; loop: boolean; live?: boolean }): void {
+    this.begin({ seq: o.seq, anchor: o.anchor, hint: false, maxSeconds: 300, live: o.live });
+    const listen = o.live ? Math.max(o.listen, DEMO_LISTEN) : o.listen;
+    this.script = { t: 0, listen, think: o.think, loop: o.loop, phase: 0, said: 0 };
   }
 
   hideNow(): void {
@@ -477,6 +677,11 @@ export class PillRenderer {
     if (s.phase === 0) {
       demoLevels(s.t, this.demoBuf);
       this.levels(this.demoBuf);
+      while (this.live && s.said < DEMO_SPEECH.length && DEMO_SPEECH[s.said][0] <= s.t) {
+        const text = DEMO_SPEECH[s.said++][1];
+        if (text.startsWith("\u0000")) this.liveFinal(text.slice(1));
+        else this.liveInterim(text);
+      }
       if (s.t >= s.listen) {
         s.phase = 1;
         this.target.fill(0);
@@ -502,6 +707,7 @@ export class PillRenderer {
 
     this.P.step(dt);
     this.W.step(dt);
+    if (this.live) this.scroll.step(dt);
     if (!this.dragging) {
       this.ax.step(dt);
       this.ay.step(dt);
@@ -531,7 +737,10 @@ export class PillRenderer {
           const secs = left <= 10 ? Math.max(0, Math.ceil(left)) : Math.floor(elapsed);
           const text = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
           if (this.timer.textContent !== text) this.timer.textContent = text;
-          this.el.classList.toggle("dp-countdown-on", left <= 10);
+          if (this.el.classList.contains("dp-countdown-on") !== left <= 10) {
+            this.el.classList.toggle("dp-countdown-on", left <= 10);
+            this.relayout();
+          }
           if (left <= 10) this.drawCountdown(clamp(left / 10));
         }
         break;
@@ -602,9 +811,72 @@ export class PillRenderer {
     this.hint.style.transform = `translate(${cx}px, ${cy + H / 2 + 6}px)`;
     this.hint.style.opacity = String(hintShow);
 
+    if (this.live) this.placeLive(w);
     this.drawRim(dt, w);
-    this.drawBars(now, dt);
+    if (this.live) this.drawMini(now, dt);
+    else this.drawBars(now, dt);
     if (this.checkAt >= 0) this.drawCheck(clamp((now - this.checkAt) / 260));
+  }
+
+  /** Lane, mini waveform, countdown and sweep follow the capsule's width. */
+  private placeLive(w: number): void {
+    const left = -w / 2;
+    const ring = this.el.classList.contains("dp-countdown-on") ? LIVE_RING : 0;
+    this.mini.style.transform = `translate(${left + 13}px, ${-MINI / 2}px)`;
+    this.lane.style.transform = `translate(${left + LIVE_PAD_L}px, -50%)`;
+    const laneW = Math.max(0, w - LIVE_PAD_L - LIVE_PAD_R - ring);
+    if (Math.abs(laneW - this.laneW) > 0.25) {
+      this.laneW = laneW;
+      this.lane.style.width = `${laneW.toFixed(2)}px`;
+    }
+    this.track.style.transform = `translate3d(${this.scroll.value.toFixed(2)}px, 0, 0)`;
+    this.ringCanvas.style.left = `${w / 2 - 14 - 15}px`;
+    this.clip.style.width = `${w}px`;
+    // The caret breathes with your voice, and rests when you pause.
+    const speaking = clamp(this.rms * 2.4);
+    this.caret.style.opacity = this.mode === "listening" ? String(0.28 + 0.72 * speaking) : "0";
+  }
+
+  /** Five bars on the left: your voice while listening, a slow ripple while
+   *  the final text is made. */
+  private drawMini(now: number, dt: number): void {
+    const ctx = this.miniCtx;
+    ctx.clearRect(0, 0, MINI, MINI);
+    this.rms = smooth(this.rms, this.target[BARS], dt);
+    if (this.mode === "thinking") {
+      const period = this.polishing ? 1.6 : 1.2;
+      this.wavePeriod = lerp(this.wavePeriod, period, clamp(dt * 3));
+      this.wavePhase += (dt / this.wavePeriod) * TAU;
+      this.waveMix = clamp(this.waveMix + dt / 0.42);
+    }
+    const listening = this.mode === "listening";
+    const wave = easeOut(this.waveMix);
+    const t = now / 1000;
+    const bw = 2.5;
+    const gap = 2;
+    const x0 = (MINI - (MINI_BARS * bw + (MINI_BARS - 1) * gap)) / 2;
+    const max = 15;
+    ctx.fillStyle = this.accent;
+    for (let j = 0; j < MINI_BARS; j++) {
+      // Middle bar on the strongest voice band, the outer ones on higher bands.
+      const band = this.target[[4, 1, 0, 2, 6][j]];
+      this.miniCur[j] = smooth(this.miniCur[j], listening ? band * 0.6 + this.target[BARS] * 0.4 : 0, dt);
+      const v = this.miniCur[j];
+      const breathe = 1 + 0.1 * Math.sin(t * (TAU / 1.8) + j * 0.6);
+      let h = v < 0.04 ? bw * breathe : bw + (max - bw) * v ** 0.8;
+      let alpha = 1;
+      if (wave > 0) {
+        const d = Math.abs(j - (MINI_BARS - 1) / 2) / ((MINI_BARS - 1) / 2);
+        const pulse = (0.5 + 0.5 * Math.cos(TAU * d * 0.6 - this.wavePhase * (this.polishing ? -1 : 1))) ** 3;
+        h = lerp(h, bw + 1 + 8 * pulse, wave);
+        alpha = lerp(1, 0.35 + 0.65 * pulse, wave);
+      }
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.roundRect(x0 + j * (bw + gap), (MINI - h) / 2, bw, h, bw / 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
   }
 
   private drawBars(now: number, dt: number): void {
@@ -830,7 +1102,7 @@ export class GlowRenderer {
 
   demo(o: { seq: number; listen: number; think: number; loop: boolean }): void {
     this.begin({ seq: o.seq });
-    this.script = { t: 0, listen: o.listen, think: o.think, loop: o.loop, phase: 0 };
+    this.script = { t: 0, listen: o.listen, think: o.think, loop: o.loop, phase: 0, said: 0 };
   }
 
   hideNow(): void {
