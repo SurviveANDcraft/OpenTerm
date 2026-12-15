@@ -20,6 +20,8 @@ export interface InboxPanelHandlers {
   onGoToTask(sessionId: string, taskId: string): void;
   /** Open the settings view (used for the update-available item). */
   onGoToSettings(): void;
+  /** Play the yearly Recap (the recap item). */
+  onOpenRecap(year: number): void;
   /** "Update now" on a harness-update item — runs the agent CLI's updater and
    *  refreshes any pane running it. Resolves when the update has finished. */
   onUpdateHarness(item: InboxItem): void;
@@ -29,6 +31,8 @@ export interface InboxPanelHandlers {
 }
 
 const ICONS: Record<InboxKind, string> = {
+  recap:
+    '<svg viewBox="0 0 16 16" width="13" height="13"><path d="M8 1.8l1.6 3.9 4.1.4-3.1 2.8.9 4.1L8 10.9 4.5 13l.9-4.1L2.3 6.1l4.1-.4z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>',
   timer:
     '<svg viewBox="0 0 16 16" width="13" height="13"><circle cx="8" cy="9" r="5.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 6.2V9l1.8 1.1" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M6.2 1.8h3.6M8 1.8v1.9" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   assistant:
@@ -114,6 +118,8 @@ export function createInboxPanel(handlers: InboxPanelHandlers) {
       // Nothing to jump to — the item's own "Update" button is the action.
     } else if (it.kind === "update-available") {
       handlers.onGoToSettings();
+    } else if (it.kind === "recap") {
+      handlers.onOpenRecap(Number(it.message.match(/\d{4}/)?.[0] ?? new Date().getFullYear()));
     } else if (it.sessionId) {
       handlers.onGoToPane(it.sessionId, it.paneId);
     }

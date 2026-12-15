@@ -30,6 +30,8 @@ import { onHarnessState, runHarnessCheck } from "./harnessUpdates";
 import type { ConfirmOptions } from "./confirm";
 import { createDictationTab } from "./dictation/settingsTab";
 import { createAccountsTab } from "./accountsTab";
+import { createStatsTab } from "./statsTab";
+import { attachSlider } from "./segSlide";
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE, VOICES } from "./voice/liveSession";
 import { previewVoice, type VoicePreview } from "./voice/preview";
 import { clearSecret, hasSecret, saveSecret, secretInfo, storageLabel, testSecret, type SecretName } from "./secrets";
@@ -61,13 +63,15 @@ export interface SettingsHandlers {
   onDeleteArchived(id: string): Promise<void>;
   /** Called when the user clicks the X in the top-right corner. */
   onClose(): void;
+  /** Opens the full-screen yearly Recap. */
+  onOpenRecap(year: number): void;
   /** The app's confirmation modal. */
   onConfirm(opts: ConfirmOptions): Promise<boolean>;
   /** Close settings and run a command in a new terminal pane. */
   onRunInTerminal(command: string): void;
 }
 
-type CatId = "appearance" | "accounts" | "ai" | "threads" | "dictation" | "notifications" | "keyboard" | "sessions" | "about";
+type CatId = "appearance" | "accounts" | "ai" | "stats" | "threads" | "dictation" | "notifications" | "keyboard" | "sessions" | "about";
 
 const svg = (body: string) =>
   `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -90,6 +94,12 @@ const CATEGORIES: { id: CatId; label: string; desc: string; icon: string }[] = [
     label: "AI & Agents",
     desc: "Agent conversations, OpenRouter and agent CLI versions.",
     icon: svg('<path d="M8 2l1.3 3.7L13 7l-3.7 1.3L8 12l-1.3-3.7L3 7l3.7-1.3z"/>'),
+  },
+  {
+    id: "stats",
+    label: "Stats",
+    desc: "Everything your agents did on this computer: cost, tokens and prompts by day, project and model.",
+    icon: svg('<path d="M2.5 13.5h11"/><path d="M4.5 11V8M8 11V4.5M11.5 11V6.5"/>'),
   },
   {
     id: "threads",
@@ -484,6 +494,8 @@ export function createSettingsView(handlers: SettingsHandlers) {
     applyFilter();
     body.scrollTop = 0;
     if (id === "accounts") void accountsTab.refresh();
+    if (id === "stats") statsTab.refresh();
+    el.classList.toggle("stats-active", id === "stats");
   }
 
   /** Shows the active category — or, while searching, every section/row whose
@@ -547,6 +559,8 @@ export function createSettingsView(handlers: SettingsHandlers) {
     keyNotice.clear();
     render();
     body.scrollTop = 0;
+    el.classList.toggle("stats-active", activeCat === "stats");
+    if (activeCat === "stats") statsTab.refresh();
     // Opening settings is the moment the list needs to be current — a backup
     // written a second ago should already be in it.
     void loadBackups();
@@ -664,6 +678,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
       });
       wrap.appendChild(b);
     }
+    attachSlider(wrap, "selected");
     return wrap;
   }
 
@@ -778,6 +793,9 @@ export function createSettingsView(handlers: SettingsHandlers) {
     confirm: (opts) => handlers.onConfirm(opts),
     runInTerminal: (command) => handlers.onRunInTerminal(command),
   });
+
+  // Built once: keeps its filters and count-up state between visits.
+  const statsTab = createStatsTab({ onOpenRecap: (year) => handlers.onOpenRecap(year) });
 
   function buildUpdatesSection(): HTMLElement {
     const versionEl = document.createElement("code");
@@ -1371,6 +1389,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
       appearance: [],
       accounts: [],
       ai: [],
+      stats: [],
       threads: [],
       dictation: [],
       notifications: [],
@@ -1656,6 +1675,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
 
     // ==================== Accounts ====================
     cats.accounts.push(accountsTab.el);
+    cats.stats.push(statsTab.el);
 
     // ==================== AI & Agents ====================
     const resumeAgents = toggle(s.resumeAgentSessions, (v) => {

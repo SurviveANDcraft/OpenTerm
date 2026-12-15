@@ -1,6 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import "./usage.css";
+import "./stats.css";
 import "./searchModal.css";
 import "./tasks.css";
 import "./gitMap.css";
@@ -100,6 +101,9 @@ import { createSessionSettings } from "./sessionSettings";
 import { createConfirm } from "./confirm";
 import { checkForUpdate, createUpdatePopup, onUpdateState } from "./updater";
 import { createUsagePanel } from "./usagePanel";
+import { createRecap } from "./recap";
+import { createRecapPopup } from "./recapPopup";
+import { cachedStats, loadStats, slice as statsSlice } from "./statsData";
 import { createGitMapPanel } from "./gitMapPanel";
 import { createTasksPanel, OpenPaneInfo } from "./tasksPanel";
 import { createInboxPanel } from "./inboxPanel";
@@ -3463,6 +3467,7 @@ const settingsView = createSettingsView({
   },
   onDeleteArchived: (id) => confirmCloseSession(id),
   onClose: closeSettings,
+  onOpenRecap: (year) => void recap.open(year),
   onConfirm: (opts) => confirm.ask(opts),
   onRunInTerminal: (command) => {
     closeSettings();
@@ -3582,6 +3587,7 @@ const inboxPanel = createInboxPanel({
     if (s) tasksPanel.show(s, taskId);
   },
   onGoToSettings: () => openSettings(),
+  onOpenRecap: (year) => void recap.open(year),
   onUpdateHarness: (item) => void updateHarnessFromInbox(item),
   onReviewGithub: (item, agent) => void reviewGithubWithAgent(item, agent),
 });
@@ -4203,6 +4209,7 @@ window.addEventListener(
     if (updatePopup.isOpen()) return; // modal handles its own keys
     if (confirm.isOpen()) return; // modal handles its own keys
     if (usagePanel.isOpen()) return; // panel handles its own keys
+    if (recap.isOpen() || recapPopup.isOpen()) return; // they handle their own keys
     if (gitMapPanel.isOpen()) return; // panel handles its own keys
     if (inboxPanel.isOpen()) return; // panel handles its own keys
     // tasksPanel is intentionally not blanket-guarded here (unlike the modals above) —
@@ -4438,6 +4445,8 @@ function anyOverlayOpen(): boolean {
     confirm.isOpen() ||
     updatePopup.isOpen() ||
     usagePanel.isOpen() ||
+    recap.isOpen() ||
+    recapPopup.isOpen() ||
     gitMapPanel.isOpen() ||
     inboxPanel.isOpen() ||
     tasksPanel.isOpen() ||
@@ -4604,6 +4613,80 @@ onUpdateState((s) => {
   }
 });
 
+// The yearly Recap. Once a year (December, or early January for the year
+// just ended), the first launch with real activity shows a launch card:
+// Play / Open Stats / Not now. Dismissing it leaves an Inbox item, so it's
+// one interruption per year, never a nag. Waits for onboarding and any other
+// dialog to close first.
+const recap = createRecap();
+const RECAP_SEEN_KEY = "openterm.recap.popup";
+const recapPopup = createRecapPopup({
+  onPlay: (year) => void recap.open(year),
+  onOpenStats: () => {
+    openSettings();
+    settingsView.openCategory("stats");
+  },
+  onDismiss: (year) =>
+    addInboxItem({
+      kind: "recap",
+      title: `Your ${year} Recap is ready`,
+      message: `Your ${year} Recap is ready. Click to play it.`,
+    }),
+});
+function scheduleRecapNotice(): void {
+  const now = new Date();
+  const year = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 && now.getDate() <= 15 ? now.getFullYear() - 1 : null;
+  if (year === null) return;
+  try {
+    if (localStorage.getItem(RECAP_SEEN_KEY) === String(year)) return;
+  } catch {
+    return;
+  }
+  // Real dialogs only: Threads mode is a view, not something to wait out.
+  const busy = () =>
+    settingsOpen ||
+    fileViewerOpen ||
+    wizard.isOpen() ||
+    sessionSettings.isOpen() ||
+    searchModal.isOpen() ||
+    confirm.isOpen() ||
+    updatePopup.isOpen() ||
+    usagePanel.isOpen() ||
+    recap.isOpen() ||
+    gitMapPanel.isOpen() ||
+    inboxPanel.isOpen() ||
+    tasksPanel.isOpen() ||
+    !!document.querySelector(".ob");
+  const attempt = async (tries: number): Promise<void> => {
+    // Let the window settle and the stats load; a first scan takes seconds.
+    let s;
+    try {
+      s = cachedStats() ?? (await loadStats());
+    } catch {
+      return; // stats unavailable; try again next launch
+    }
+    if (busy()) {
+      if (tries < 60) window.setTimeout(() => void attempt(tries + 1), 5000);
+      return;
+    }
+    const sl = statsSlice(s, {
+      from: new Date(year, 0, 1).getTime(),
+      to: new Date(year, 11, 31).getTime(),
+      harnesses: new Set(),
+      projects: new Set(),
+      models: new Set(),
+    });
+    if (sl.totals.prompts < 20) return;
+    try {
+      localStorage.setItem(RECAP_SEEN_KEY, String(year));
+    } catch {
+      return;
+    }
+    recapPopup.show(year, sl);
+  };
+  window.setTimeout(() => void attempt(0), 2500);
+}
+
 // ---------------------------------------------------------------- boot
 
 async function boot(): Promise<void> {
@@ -4611,6 +4694,7 @@ async function boot(): Promise<void> {
   // terminal, in that group's own direction.
   setFoldGapHandler((targetId, dir, duplicate) => splitPane(targetId, dir, duplicate));
   setInboxKindFilter((kind) => store.state.settings.inboxNotifications[kind] !== false);
+  scheduleRecapNotice();
   // Before load(): recovering from a backup raises an inbox item during it, and
   // that item should get a name like every other.
   startInboxAi();

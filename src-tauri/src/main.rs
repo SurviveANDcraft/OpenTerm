@@ -58,6 +58,7 @@ mod myexplorer;
 mod search;
 mod secrets;
 mod shell_integration;
+mod stats;
 mod timers;
 mod usage;
 
@@ -2060,6 +2061,7 @@ fn main() {
                 install_position_enforcer();
                 install_activation_watcher();
                 usage::start_poller(app.handle());
+                stats::warm_up();
                 dictation::host::start_focus_listener(app.handle().clone());
                 dictation::host::start_deliver_listener(app.handle().clone());
 
@@ -2172,6 +2174,7 @@ fn main() {
             search::list_browsers,
             search::open_url_with,
             usage::folder_usage,
+            stats::usage_stats,
             usage::usage_pricing_path,
             usage::forget_pane_usage,
             usage::pane_last_session,
