@@ -519,7 +519,7 @@ export interface DictationSettings {
   /** "Ctrl+Win", "Ctrl+Shift+Space", "F13"... */
   shortcut: string;
   mode: "hold" | "toggle";
-  style: "pill" | "glow";
+  style: "pill" | "glow" | "live";
   position: DictationPosition;
   startSound: boolean;
   /** Input device name; null follows the Windows default. */

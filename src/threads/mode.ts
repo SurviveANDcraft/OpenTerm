@@ -102,7 +102,17 @@ export function createThreadsMode(host: ThreadsModeHost) {
   // ---------------------------------------------------------------- parts
 
   const sidebar = createThreadsSidebar({
-    onSelect: (id, item) => void select(id, item),
+    onSelect: (id, item, agent) => void select(id, item, agent),
+    onAgentRename: async (id, agent) => {
+      await select(id, undefined, agent);
+      view.startRename();
+    },
+    onAgentClose: (id, agent) => {
+      const rt = engine.get(id);
+      if (!rt) return;
+      if (activeId === id && view.currentAgent() === agent) void select(id);
+      engine.closeAgent(rt, agent);
+    },
     onNew: (cwd) => void newThread(cwd),
     onMenu: (id, anchor) => threadMenu(id, anchor),
     onGroupMenu: (g, anchor) => groupMenu(g, anchor),
@@ -118,6 +128,7 @@ export function createThreadsMode(host: ThreadsModeHost) {
     onPickFolder: host.pickFolder,
     onThreadMenu: (id, anchor) => threadMenu(id, anchor, true),
     onNewThread: () => void newThread(),
+    onAgent: (id, agent) => sidebar.setActive(id, agent),
   });
 
   // The threads list takes the sessions list's place while Threads is on.
@@ -195,15 +206,15 @@ export function createThreadsMode(host: ThreadsModeHost) {
     return engine.list().filter((r) => !r.meta.archived).sort((a, b) => b.meta.updatedAt - a.meta.updatedAt)[0] ?? null;
   }
 
-  async function select(id: string, item?: string): Promise<void> {
+  async function select(id: string, item?: string, agent?: string): Promise<void> {
     activeId = id;
     save(LAST_KEY, id);
-    sidebar.setActive(id);
+    sidebar.setActive(id, agent ?? null);
     // Shared with a terminal pane: pick up what was said there first.
     const rt = engine.get(id);
     if (rt) engine.hooks.onSelect?.(rt);
     if (rt?.meta.linked) await engine.refreshFromTranscript(rt).catch(() => false);
-    await view.show(id, item);
+    await view.show(id, item, agent);
     if (!item) view.focusComposer();
   }
 

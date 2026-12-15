@@ -130,9 +130,24 @@ function finishTool(rt: Runtime, block: any, structured: any, at: number): void 
   if (!t) return;
   // Settled elsewhere (a rule, a hook, a cancel): the question is moot.
   for (const a of rt.approvals.filter((x) => x.toolId === t.id)) rt.dropApproval(a.key);
+  const prev = t.result;
+  const finished = !!prev?.finished;
   t.output = toolResultText(block.content);
   t.result = structured ?? t.result;
-  t.endAt = at;
+  if (!finished) t.endAt = at;
+  // A sub-agent sent to the background: launched is not finished. Its
+  // task_notification says when it is.
+  if (isAgentTool(t.name) && /^\s*Async agent launched/i.test(t.output ?? "") && !block.is_error) {
+    t.result = { ...(typeof t.result === "object" && t.result ? t.result : {}), ...(finished ? prev : {}), async: true };
+    if (finished) {
+      rt.touch(t.id);
+      return;
+    }
+    t.status = "running";
+    t.endAt = undefined;
+    rt.touch(t.id);
+    return;
+  }
   const denied = /^(The user doesn't want to proceed|User rejected|Permission to use .* (was )?denied)/i.test(t.output ?? "");
   t.status = denied ? "denied" : block.is_error ? "error" : "done";
   if (t.status === "done" && !t.parent) {
@@ -459,6 +474,16 @@ export const claude: Adapter = {
           const t = rt.tool(msg.tool_use_id);
           if (t) {
             t.result = { ...(t.result ?? {}), progress: msg.description, toolUses: msg.usage?.tool_uses };
+            rt.touch(t.id);
+          }
+        } else if (msg.subtype === "task_notification" && msg.tool_use_id) {
+          // A background sub-agent finished.
+          const t = rt.tool(msg.tool_use_id);
+          if (t && isAgentTool(t.name)) {
+            t.status = msg.status === "failed" ? "error" : msg.status === "stopped" ? "stopped" : "done";
+            t.endAt = at;
+            const content = Array.isArray(msg.result?.content) ? msg.result.content : undefined;
+            t.result = { ...(t.result ?? {}), ...(content ? { content } : {}), ...(msg.summary ? { summary: String(msg.summary) } : {}), toolUses: msg.usage?.tool_uses ?? t.result?.toolUses, finished: true };
             rt.touch(t.id);
           }
         } else if (msg.subtype === "api_retry") {

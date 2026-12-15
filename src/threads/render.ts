@@ -7,6 +7,7 @@ import { ic } from "./icons";
 import { renderMarkdown } from "./markdown";
 import { baseName, isAgentTool, lookOf, relPath } from "./tools";
 import { diffCounts, lineCount } from "./runtime";
+import { isLiveStatus } from "./subagents";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
 export const SHOW_IMAGE_TOOL = "mcp__openterm__show_image";
@@ -344,6 +345,9 @@ function jsonHtml(t: ToolItem): string {
 
 /** A sub-agent's final report without the harness framing around it. */
 export function agentReport(t: ToolItem): string {
+  // A background agent's launch notice isn't its report.
+  if (t.result?.async && !Array.isArray(t.result?.content) && !t.result?.summary) return "";
+  if (typeof t.result?.summary === "string" && !Array.isArray(t.result?.content)) return t.result.summary.trim();
   const blocks = t.result?.content;
   if (Array.isArray(blocks)) {
     const text = blocks
@@ -363,20 +367,57 @@ export function agentReport(t: ToolItem): string {
   return out.trim();
 }
 
+/** How many of a sub-agent's steps show inline before "N earlier". */
+const AGENT_INLINE_STEPS = 5;
+
+/** A sub-agent inline, under its row: what it was asked, its latest steps,
+ *  what it said back. Set in from the timeline on a hairline, no card. */
 function agentHtml(rt: Runtime, t: ToolItem, st: RenderState): string {
   const i = t.input ?? {};
   const children = t.children.map((id) => rt.items.get(id)).filter((x): x is Item => !!x);
-  const steps = children.filter((c) => c.kind === "tool" || c.kind === "thinking");
-  const last = [...children].reverse().find((c) => c.kind === "text");
-  const report = t.status === "done" ? agentReport(t) || (last?.kind === "text" ? last.text : "") : last?.kind === "text" ? last.text : "";
+  const steps = children.filter((c) => c.kind === "tool" || (c.kind === "thinking" && !quietThought(c))) as (ToolItem | ThinkingItem)[];
+  const last = [...children].reverse().find((c) => c.kind === "text" && c.text.trim());
+  const live = isLiveStatus(t.status);
+  const report = live ? "" : agentReport(t) || (last?.kind === "text" ? last.text : "");
+  const allKey = `agall:${t.id}`;
+  const showAll = st.open.has(allKey);
+  const hidden = showAll ? 0 : Math.max(0, steps.length - AGENT_INLINE_STEPS);
+  const shown = steps.slice(hidden);
+  const ty = typeof i.subagent_type === "string" && i.subagent_type !== "general-purpose" ? i.subagent_type : "";
+  const prompt = String(i.prompt ?? "").trim();
   return `
-    <div class="tv-agent">
-      <div class="tv-agent-brief">
-        ${i.subagent_type ? `<span class="tv-agent-type">${esc(i.subagent_type)}</span>` : ""}
-        <div class="tv-agent-prompt">${esc(clip(String(i.prompt ?? ""), 1200).text)}</div>
-      </div>
-      ${steps.length ? `<div class="tv-steps nested">${steps.map((c) => (c.kind === "tool" ? stepHtml(rt, c, st, true) : quietThought(c as ThinkingItem) ? "" : thinkHtml(c as ThinkingItem, st))).join("")}</div>` : ""}
-      ${report ? `<div class="tv-agent-report"><div class="tv-kv-label">Report</div><div class="tv-prose">${renderMarkdown(clip(report, 20000).text)}</div></div>` : ""}
+    <div class="tv-agent ${live ? "is-live" : ""}">
+      ${
+        prompt
+          ? `<div class="tv-agent-sec">
+              <div class="tv-agent-label">Task${ty ? `<span>${esc(ty)}</span>` : ""}</div>
+              <div class="tv-agent-prompt">${esc(clip(prompt, 1200).text)}</div>
+            </div>`
+          : ""
+      }
+      ${
+        steps.length
+          ? `<div class="tv-agent-sec">
+              ${
+                steps.length > AGENT_INLINE_STEPS
+                  ? `<button class="tv-agent-more" data-act="group" data-key="${esc(allKey)}" type="button">${showAll ? "Show fewer steps" : `${hidden} earlier step${hidden === 1 ? "" : "s"}`}</button>`
+                  : ""
+              }
+              <div class="tv-steps nested">${shown.map((c) => (c.kind === "tool" ? stepHtml(rt, c, st, true) : thinkHtml(c as ThinkingItem, st))).join("")}</div>
+            </div>`
+          : ""
+      }
+      ${
+        report
+          ? `<div class="tv-agent-sec">
+              <div class="tv-agent-label">Reply</div>
+              <div class="tv-prose tv-agent-reply">${renderMarkdown(clip(report, 20000).text)}</div>
+            </div>`
+          : live && !steps.length
+            ? `<div class="tv-agent-wait tv-shimmer">${esc(String(t.result?.progress ?? "Starting"))}</div>`
+            : ""
+      }
+      <button class="tv-agent-open" data-act="open-agent" data-id="${esc(t.id)}" type="button">Open sub-agent${ic("caretRight", 8)}</button>
     </div>`;
 }
 
@@ -408,7 +449,7 @@ export function stepHtml(rt: Runtime, t: ToolItem, st: RenderState, nested = fal
     <div class="tv-step st-${t.status} ${agent ? "is-agent" : ""} ${open ? "is-open" : ""} ${st.flash === t.id ? "is-flash" : ""}" data-key="${esc(t.id)}" data-step="${esc(t.id)}">
       <div class="tv-step-row" ${hasDetail ? `data-act="step" data-id="${esc(t.id)}" role="button" tabindex="0"` : ""}>
         ${statusNode(t)}
-        <span class="tv-step-icon">${ic(look.icon, 13)}</span>
+        ${agent ? "" : `<span class="tv-step-icon">${ic(look.icon, 13)}</span>`}
         <span class="tv-verb">${esc(running ? look.active : look.verb)}</span>
         ${target}
         <span class="tv-step-meta">${stepMeta(t)}</span>
@@ -528,29 +569,23 @@ function turnFoot(t: TurnItem): string {
   </div>`;
 }
 
-/** One turn: the prompt, then prose and work groups in order, then its footer. */
-export function turnHtml(rt: Runtime, seg: Segment, isLast: boolean, st: RenderState): string {
-  const out: string[] = [];
-  if (seg.user) out.push(promptHtml(seg.user, st));
+/** Prose, work groups, notices and footers of a run of items, in order. */
+function bodyParts(rt: Runtime, items: Item[], live: boolean, st: RenderState): string[] {
   const body: string[] = [];
   let work: Item[] = [];
-  const live = isLast && rt.busy;
   const flush = (atEnd: boolean) => {
     if (!work.length) return;
     const html = workHtml(rt, work, live && atEnd, st);
     if (html) body.push(html);
     work = [];
   };
-  for (const it of seg.items) {
+  for (const it of items) {
     if (it.kind === "tool" && it.name === SHOW_IMAGE_TOOL) {
       flush(false);
       body.push(figureHtml(it, st));
       continue;
     }
     if (it.kind === "tool" || it.kind === "thinking") {
-      if (it.kind === "tool" && it.name === "TodoWrite" && work.length === 0 && seg.items.length > 1) {
-        // Plan updates live in the plan strip; keep them as a quiet marker.
-      }
       work.push(it);
       continue;
     }
@@ -567,9 +602,119 @@ export function turnHtml(rt: Runtime, seg: Segment, isLast: boolean, st: RenderS
     }
   }
   flush(true);
+  return body;
+}
+
+/** One turn: the prompt, then prose and work groups in order, then its footer. */
+export function turnHtml(rt: Runtime, seg: Segment, isLast: boolean, st: RenderState): string {
+  const out: string[] = [];
+  if (seg.user) out.push(promptHtml(seg.user, st));
+  const live = isLast && rt.busy;
+  const body = bodyParts(rt, seg.items, live, st);
   if (live) {
     body.push(`<div class="tv-live" data-key="live"><span class="tv-live-orb"></span><span class="tv-live-text tv-shimmer">${esc(rt.waiting ? "Waiting for you" : rt.meta.activity || "Working")}</span><span class="tv-live-time" data-elapsed="${rt.turnStart}">${fmtDuration(Date.now() - rt.turnStart)}</span><span class="tv-live-hint"><kbd>Esc</kbd> to stop</span></div>`);
   }
   out.push(`<div class="tv-answer" data-key="a">${body.join("")}</div>`);
   return out.join("");
+}
+
+// ------------------------------------------------------------ sub-agent view
+
+/** A sub-agent laid out like a thread: the brief it was given as the first
+ *  message, everything it did, its report; then each message passed on to
+ *  it since, with its answer. */
+export function agentSegments(
+  rt: Runtime,
+  t: ToolItem,
+  later: ToolItem[],
+  pending: { text: string; at: number }[],
+  now: string | undefined,
+  st: RenderState
+): { key: string; html: string }[] {
+  const out: { key: string; html: string }[] = [];
+  const bubble = (id: string, text: string, at: number, queued = false) =>
+    promptHtml({ id, kind: "user", parent: null, at, text, images: [], queued } as UserItem, st).replace(
+      'class="tv-prompt ',
+      `class="tv-prompt ${queued ? "is-queued " : ""}`
+    );
+  const foot = (c: ToolItem, copyId: string, hasReport: boolean) => {
+    const steps = c.children.filter((id) => rt.items.get(id)?.kind === "tool").length || Number(c.result?.toolUses ?? 0) || 0;
+    const ms = c.endAt ? c.endAt - c.at : 0;
+    const err = c.status === "error";
+    const stop = c.status === "stopped" || c.status === "denied";
+    const bits = [err ? "Failed" : stop ? "Stopped" : "", ms >= 1000 ? fmtDuration(ms) : "", steps ? `${steps} step${steps === 1 ? "" : "s"}` : ""].filter(Boolean);
+    return `<div class="tv-foot ${err ? "is-err" : stop ? "is-stop" : ""}" data-key="foot">
+      <span class="tv-foot-icon">${err ? ic("warning", 13) : stop ? ic("stop", 11) : ic("check", 11)}</span>
+      <span>${bits.map(esc).join(`<i class="tv-dot"></i>`)}</span>
+      ${hasReport ? `<button class="tv-foot-copy" data-act="copy-report" data-id="${esc(copyId)}" type="button" title="Copy the answer">${ic("copy", 12)}</button>` : ""}
+    </div>`;
+  };
+  const liveLine = (label: string, since: number) =>
+    `<div class="tv-live" data-key="live"><span class="tv-live-orb"></span><span class="tv-live-text tv-shimmer">${esc(label)}</span><span class="tv-live-time" data-elapsed="${since}">${fmtDuration(Date.now() - since)}</span></div>`;
+
+  // The brief and the first run.
+  {
+    const i = t.input ?? {};
+    const prompt = String(i.prompt ?? i.description ?? "").trim() || "No brief recorded";
+    const children = t.children.map((id) => rt.items.get(id)).filter((x): x is Item => !!x);
+    const live = isLiveStatus(t.status);
+    const body = bodyParts(rt, children, live, st);
+    const lastText = [...children].reverse().find((c) => c.kind === "text" && c.text.trim());
+    const report = !live && t.status === "done" ? agentReport(t) : "";
+    if (report && (!lastText || lastText.kind !== "text" || lastText.text.trim() !== report.trim()))
+      body.push(`<div class="tv-prose" data-key="report">${renderMarkdown(clip(report, 40000).text)}</div>`);
+    if (!body.length && !live)
+      body.push(`<div class="tv-agent-empty" data-key="empty">${t.status === "done" ? "Its steps ran in the terminal and weren't recorded here." : "Nothing was recorded for it."}</div>`);
+    if (live) body.push(liveLine(t.status === "waiting" ? "Waiting for you" : (!later.some((c) => isLiveStatus(c.status)) && now) || "Working", t.at));
+    else body.push(foot(t, t.id, !!(report || lastText)));
+    out.push({ key: `ag:${t.id}`, html: bubble(`brief:${t.id}`, prompt, t.at) + `<div class="tv-answer" data-key="a">${body.join("")}</div>` });
+  }
+
+  // Each message passed on since.
+  for (const c of later) {
+    const msg = String(c.input?.message ?? c.input?.content ?? "").trim() || "Message from the main agent";
+    const children = c.children.map((id) => rt.items.get(id)).filter((x): x is Item => !!x);
+    const live = isLiveStatus(c.status);
+    const body = bodyParts(rt, children, live, st);
+    const reply = !live ? relayReply(c) : "";
+    const lastText = [...children].reverse().find((x) => x.kind === "text" && x.text.trim());
+    if (reply && !lastText) body.push(`<div class="tv-prose" data-key="reply">${renderMarkdown(clip(reply, 40000).text)}</div>`);
+    if (live) body.push(liveLine(now || "Working", c.at));
+    else body.push(foot(c, c.id, !!(reply || lastText)));
+    out.push({ key: `ag:${c.id}`, html: bubble(`msg:${c.id}`, msg, c.at) + `<div class="tv-answer" data-key="a">${body.join("")}</div>` });
+  }
+
+  // Sent from here, not passed on yet.
+  for (const p of pending)
+    out.push({
+      key: `ag:pending:${p.at}`,
+      html: bubble(`pend:${p.at}`, p.text, p.at, true) + `<div class="tv-answer" data-key="a">${liveLine("Passing it on through the main agent", p.at)}</div>`,
+    });
+  return out;
+}
+
+/** What a sub-agent answered a passed-on message, from the relay's result. */
+function relayReply(c: ToolItem): string {
+  const blocks = c.result?.content;
+  if (Array.isArray(blocks)) {
+    const text = blocks
+      .filter((b: any) => b?.type === "text")
+      .map((b: any) => String(b.text))
+      .join(NL + NL)
+      .trim();
+    if (text) return text;
+  }
+  if (typeof c.result?.message === "string") return c.result.message;
+  return agentReport(c);
+}
+
+/** Its report as plain text, for copying. */
+export function agentReportText(rt: Runtime, t: ToolItem): string {
+  const fromResult = isAgentTool(t.name) ? agentReport(t) : relayReply(t);
+  if (fromResult) return fromResult;
+  for (let i = t.children.length - 1; i >= 0; i--) {
+    const c = rt.items.get(t.children[i]);
+    if (c?.kind === "text" && c.text.trim()) return c.text.trim();
+  }
+  return "";
 }

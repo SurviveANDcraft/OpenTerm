@@ -56,11 +56,33 @@ export interface ThreadMeta {
   lastOutcome?: "done" | "error" | "interrupted" | null;
   /** One line about what the agent is doing / did last, for the sidebar. */
   activity?: string;
+  /** The sub-agents it started, oldest first, so the sidebar can show the
+   *  tree without loading the conversation. Kept in step by the engine. */
+  agents?: AgentSummary[];
+  /** Sub-agents the user renamed: tool id -> name. */
+  agentNames?: Record<string, string>;
+  /** Sub-agents the user closed (taken off the sidebar). */
+  agentHidden?: string[];
   stats: ThreadStats;
   location: ThreadLocation;
 }
 
 export type ToolStatus = "streaming" | "running" | "waiting" | "done" | "error" | "denied" | "stopped";
+
+/** One sub-agent of a thread, as the sidebar lists it. */
+export interface AgentSummary {
+  /** The tool call that started it. */
+  id: string;
+  name: string;
+  /** Claude's subagent_type ("Explore"), when it isn't the general one. */
+  type?: string;
+  status: ToolStatus;
+  at: number;
+  endAt?: number;
+  steps: number;
+  /** What it's doing right now, while it runs. */
+  now?: string;
+}
 
 export interface ItemBase {
   id: string;

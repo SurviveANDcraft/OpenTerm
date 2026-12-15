@@ -1,16 +1,20 @@
 /** The left sidebar in Threads mode: threads grouped by project folder.
  *  Rows are one quiet line (title, then status or age on the right); a
  *  thread that is working or waiting gets a second line saying what it's
- *  doing, and its running sub-agents hang under it. */
+ *  doing. A thread's sub-agents hang under it as a tree that folds away;
+ *  each opens in its own view. */
 import { engine, type Runtime } from "./engine";
 import { ic } from "./icons";
 import { folderKey, folderLabel } from "../folderLaunch";
-import type { ToolItem } from "./model";
-import { isAgentTool } from "./tools";
+import type { AgentSummary } from "./model";
+import { isLiveStatus } from "./subagents";
 import { morphInner } from "./morph";
 
 export interface ThreadsSidebarHandlers {
-  onSelect(id: string, focusItem?: string): void;
+  /** `agent` opens one of the thread's sub-agents instead of the thread. */
+  onSelect(id: string, focusItem?: string, agent?: string): void;
+  onAgentRename(id: string, agent: string): void;
+  onAgentClose(id: string, agent: string): void;
   onNew(cwd?: string): void;
   onMenu(id: string, anchor: HTMLElement): void;
   /** Header menu of a folder group (a session's folder, or only threads'). */
@@ -55,6 +59,11 @@ function esc(s: string): string {
 }
 
 const COLLAPSE_KEY = "openterm.threads.collapsed";
+/** Thread id -> its sub-agent tree is open (true) or folded (false), where
+ *  the user chose; otherwise it opens while sub-agents run. */
+const TREE_KEY = "openterm.threads.agentTree";
+/** Sub-agents a tree lists before "N earlier". */
+const TREE_SHOW = 5;
 const HIDDEN_KEY = "openterm.threads.hiddenSessions";
 
 function loadCollapsed(): Set<string> {
@@ -81,15 +90,27 @@ function saveSet(key: string, set: Set<string>): void {
   }
 }
 
-function liveAgents(rt: Runtime): ToolItem[] {
-  if (!rt.loaded || !rt.busy) return [];
-  const out: ToolItem[] = [];
-  for (let i = rt.order.length - 1; i >= 0 && out.length < 6; i--) {
-    const it = rt.items.get(rt.order[i]);
-    if (it?.kind === "user") break;
-    if (it?.kind === "tool" && isAgentTool(it.name)) out.unshift(it);
+function loadTree(): Map<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(TREE_KEY) ?? "{}");
+    return new Map(Object.entries(v).filter(([, b]) => typeof b === "boolean") as [string, boolean][]);
+  } catch {
+    return new Map();
   }
-  return out;
+}
+
+function agentsOf(rt: Runtime): AgentSummary[] {
+  return rt.meta.agents ?? [];
+}
+
+type AgentTone = "run" | "wait" | "done" | "err" | "stop";
+
+function toneOf(a: AgentSummary): AgentTone {
+  if (a.status === "waiting") return "wait";
+  if (isLiveStatus(a.status)) return "run";
+  if (a.status === "error") return "err";
+  if (a.status === "stopped" || a.status === "denied") return "stop";
+  return "done";
 }
 
 const SEARCH_ICON = ic("search", 14);
@@ -119,6 +140,31 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
   const hidden = loadSet(HIDDEN_KEY);
   let showHidden = false;
   let groupInfo = new Map<string, GroupInfo>();
+  /** The sub-agent on screen (with `activeId` its thread). */
+  let activeAgent: string | null = null;
+  const tree = loadTree();
+  /** Trees showing all their sub-agents, not just the latest few. */
+  const treeAll = new Set<string>();
+
+  function treeOpen(rt: Runtime, agents: AgentSummary[]): boolean {
+    if (query && agents.some((a) => a.name.toLowerCase().includes(query))) return true;
+    if (rt.meta.id === activeId && activeAgent) return true;
+    const chosen = tree.get(rt.meta.id);
+    if (chosen !== undefined) return chosen;
+    return agents.some((a) => isLiveStatus(a.status));
+  }
+
+  function setTree(id: string, open: boolean): void {
+    tree.set(id, open);
+    // Only the choices that still matter are kept.
+    const alive = new Set(engine.list().map((r) => r.meta.id));
+    for (const k of tree.keys()) if (!alive.has(k)) tree.delete(k);
+    try {
+      localStorage.setItem(TREE_KEY, JSON.stringify(Object.fromEntries(tree)));
+    } catch {
+      /* per-viewer convenience only */
+    }
+  }
 
   function openSearch(on: boolean): void {
     searchBox.hidden = !on;
@@ -161,6 +207,46 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
       h.onMenu(more.dataset.more!, more);
       return;
     }
+    const kidsBtn = t.closest<HTMLElement>("[data-kids]");
+    if (kidsBtn) {
+      e.stopPropagation();
+      const id = kidsBtn.dataset.kids!;
+      const rt = engine.get(id);
+      if (rt) {
+        const open = !treeOpen(rt, agentsOf(rt));
+        // Folding the tree of the sub-agent on screen goes back to its thread.
+        if (!open && id === activeId && activeAgent) h.onSelect(id);
+        setTree(id, open);
+        render();
+      }
+      return;
+    }
+    const earlier = t.closest<HTMLElement>("[data-kids-more]");
+    if (earlier) {
+      e.stopPropagation();
+      const id = earlier.dataset.kidsMore!;
+      if (treeAll.has(id)) treeAll.delete(id);
+      else treeAll.add(id);
+      render();
+      return;
+    }
+    const ren = t.closest<HTMLElement>("[data-agent-rename]");
+    if (ren) {
+      e.stopPropagation();
+      h.onAgentRename(ren.dataset.thread!, ren.dataset.agentRename!);
+      return;
+    }
+    const shut = t.closest<HTMLElement>("[data-agent-close]");
+    if (shut) {
+      e.stopPropagation();
+      h.onAgentClose(shut.dataset.thread!, shut.dataset.agentClose!);
+      return;
+    }
+    const agent = t.closest<HTMLElement>("[data-agent]");
+    if (agent) {
+      h.onSelect(agent.dataset.thread!, undefined, agent.dataset.agent!);
+      return;
+    }
     const gmore = t.closest<HTMLElement>("[data-group-more]");
     if (gmore) {
       e.stopPropagation();
@@ -199,11 +285,6 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
       render();
       return;
     }
-    const child = t.closest<HTMLElement>("[data-child]");
-    if (child) {
-      h.onSelect(child.dataset.thread!, child.dataset.child!);
-      return;
-    }
     const row = t.closest<HTMLElement>("[data-thread]");
     if (row) h.onSelect(row.dataset.thread!);
   });
@@ -212,7 +293,7 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
   list.addEventListener("contextmenu", (e) => {
     const t = e.target as HTMLElement;
     const head = t.closest<HTMLElement>("[data-group]");
-    const row = t.closest<HTMLElement>(".ts-item[data-thread]");
+    const row = t.closest<HTMLElement>(".ts-item[data-thread]:not(.ts-subitem)");
     if (!head && !row) return;
     e.preventDefault();
     e.stopPropagation();
@@ -225,7 +306,10 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
 
   function matches(rt: Runtime): boolean {
     if (!query) return true;
-    return (rt.meta.title + " " + rt.meta.cwd + " " + (rt.meta.activity ?? "")).toLowerCase().includes(query);
+    const names = agentsOf(rt)
+      .map((a) => a.name)
+      .join(" ");
+    return (rt.meta.title + " " + rt.meta.cwd + " " + (rt.meta.activity ?? "") + " " + names).toLowerCase().includes(query);
   }
 
   function trail(rt: Runtime, st: Status): string {
@@ -250,23 +334,15 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
     const sub = live
       ? `<span class="ts-sub">${esc(st === "waiting" ? "Needs your approval" : m.activity || "Working")}</span>`
       : "";
-    const agents = liveAgents(rt);
-    let kids = "";
-    if (agents.length > 3) {
-      const done = agents.filter((t) => t.status === "done").length;
-      kids = `<div class="ts-fleet" data-thread="${esc(m.id)}" title="${done} of ${agents.length} sub-agents finished">
-        <span class="ts-fleet-bar">${agents.map((t) => `<i class="seg-${t.status}"></i>`).join("")}</span>
-        <span class="ts-fleet-n">${done}/${agents.length}</span>
-      </div>`;
-    } else
-      kids = agents
-        .map((t) => {
-          const run = t.status === "running" || t.status === "waiting" || t.status === "streaming";
-          return `<button class="ts-child ${run ? "is-running" : t.status === "error" ? "is-error" : "is-done"}" data-key="a:${esc(t.id)}" data-child="${esc(t.id)}" data-thread="${esc(m.id)}" type="button"><span class="ts-child-dot"></span><span class="ts-child-name">${esc(String(t.input?.description ?? "Sub-agent"))}</span></button>`;
-        })
-        .join("");
+    const agents = agentsOf(rt);
+    const open = agents.length > 0 && treeOpen(rt, agents);
+    const twist = agents.length
+      ? `<span class="ts-twist ${open ? "is-open" : ""}" data-kids="${esc(m.id)}" role="button" aria-expanded="${open}" title="${open ? "Hide" : "Show"} sub-agents">${ic("caretRight", 8)}</span>`
+      : "";
+    const kids = agents.length ? treeHtml(rt, agents, open) : "";
     return `
-      <div class="ts-item ${m.id === activeId ? "active" : ""} st-${st}" data-key="t:${esc(m.id)}" data-thread="${esc(m.id)}" role="treeitem" title="${esc(m.title)}">
+      <div class="ts-item ${m.id === activeId && !activeAgent ? "active" : ""} ${agents.length ? "has-kids" : ""} st-${st}" data-key="t:${esc(m.id)}" data-thread="${esc(m.id)}" role="treeitem" ${agents.length ? `aria-expanded="${open}"` : ""} title="${esc(m.title)}">
+        ${twist}
         <span class="ts-line">
           ${m.pinned ? `<span class="ts-pin">${ic("pinFill", 10)}</span>` : ""}
           <span class="ts-title ${engine.naming.has(m.id) ? "is-naming" : ""}">${esc(m.title)}</span>
@@ -275,7 +351,47 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
         </span>
         ${sub}
       </div>
-      ${kids ? `<div class="ts-children" data-key="c:${esc(m.id)}">${kids}</div>` : ""}`;
+      ${kids}`;
+  }
+
+  /** A thread's sub-agents, newest last, folded into a grid row that
+   *  animates open and shut. */
+  function treeHtml(rt: Runtime, agents: AgentSummary[], open: boolean): string {
+    const id = rt.meta.id;
+    const viewing = id === activeId ? activeAgent : null;
+    const all = treeAll.has(id) || (!!viewing && agents.findIndex((a) => a.id === viewing) < agents.length - TREE_SHOW);
+    const shown = all ? agents : agents.slice(-TREE_SHOW);
+    const hidden = agents.length - shown.length;
+    const more =
+      agents.length > TREE_SHOW
+        ? `<button class="ts-tree-more" data-kids-more="${esc(id)}" data-key="m:${esc(id)}" type="button" tabindex="${open ? 0 : -1}">${hidden ? `${hidden} earlier` : "Show fewer"}</button>`
+        : "";
+    const rows = shown
+      .map((a) => {
+        const tone = toneOf(a);
+        const isOn = a.id === viewing;
+        const st = tone === "run" ? "running" : tone === "wait" ? "waiting" : tone === "err" ? "error" : "idle";
+        const trailHtml =
+          tone === "run"
+            ? `<span class="ts-spin" title="Working"></span>`
+            : tone === "wait"
+              ? `<span class="ts-flag wait" title="Needs you"></span>`
+              : tone === "err"
+                ? `<span class="ts-flag err" title="Failed"></span>`
+                : `<span class="ts-time">${ago(a.endAt ?? a.at)}</span>`;
+        const sub = tone === "run" || tone === "wait" ? `<span class="ts-sub">${esc(tone === "wait" ? "Needs your approval" : a.now || "Working")}</span>` : "";
+        return `<div class="ts-item ts-subitem ${isOn ? "active" : ""} st-${st}" data-key="a:${esc(a.id)}" data-thread="${esc(id)}" data-agent="${esc(a.id)}" role="treeitem" title="${esc(a.name)}${a.type ? ` · ${esc(a.type)}` : ""}">
+          <span class="ts-line">
+            <span class="ts-title">${esc(a.name)}</span>
+            <span class="ts-trail">${trailHtml}</span>
+            <span class="ts-more" data-agent-rename="${esc(a.id)}" data-thread="${esc(id)}" role="button" title="Rename">${ic("pencil", 13)}</span>
+            <span class="ts-more" data-agent-close="${esc(a.id)}" data-thread="${esc(id)}" role="button" title="Close (takes it off this list)">${ic("x", 13)}</span>
+          </span>
+          ${sub}
+        </div>`;
+      })
+      .join("");
+    return `<div class="ts-tree ${open ? "is-open" : ""}" data-key="c:${esc(id)}" role="group" aria-hidden="${!open}"><div class="ts-tree-inner">${more}${rows}</div></div>`;
   }
 
   function render(): void {
@@ -387,13 +503,17 @@ export function createThreadsSidebar(h: ThreadsSidebarHandlers) {
   engine.onList(render);
   // Relative times drift; a slow tick keeps them honest.
   window.setInterval(render, 30_000);
-
   return {
     el,
     render,
-    setActive(id: string | null): void {
+    setActive(id: string | null, agent: string | null = null): void {
       activeId = id;
+      activeAgent = id ? agent : null;
       render();
+      if (agent)
+        requestAnimationFrame(() =>
+          list.querySelector<HTMLElement>(`.ts-agent.active`)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+        );
     },
     focusSearch(): void {
       openSearch(true);

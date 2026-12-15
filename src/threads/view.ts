@@ -25,7 +25,8 @@ import {
 import type { PromptImage } from "./adapter";
 import type { Change } from "./runtime";
 import { morphInner } from "./morph";
-import { esc, editDiffHtml, fileKind, fmtDuration, fmtTokens, segments, turnHtml, type RenderState } from "./render";
+import { agentSegments, agentReportText, esc, editDiffHtml, fileKind, fmtDuration, fmtTokens, segments, turnHtml, type RenderState } from "./render";
+import { agentNow, agentStatus, continuations, displayName, isLiveStatus } from "./subagents";
 import { renderMarkdown } from "./markdown";
 import { baseName, relPath, setToolBase, lookOf } from "./tools";
 import { arrowNav, closeMenu, openMenu, openPopover } from "./menu";
@@ -42,6 +43,8 @@ export interface ThreadViewHandlers {
   onPickFolder(current: string | null): Promise<string | null>;
   onThreadMenu(id: string, anchor: HTMLElement): void;
   onNewThread(): void;
+  /** The view went into one of the thread's sub-agents, or back out (null). */
+  onAgent?(threadId: string, agent: string | null): void;
 }
 
 const MODES: PermissionMode[] = ["ask", "edits", "plan", "auto"];
@@ -223,6 +226,8 @@ export function createThreadView(h: ThreadViewHandlers) {
   let renderQueued = false;
   let dirtyTurns = new Set<string>();
   let fullRender = true;
+  /** The sub-agent on screen (a tool id of `rt`), or null for the thread. */
+  let agentId: string | null = null;
   const answers = new Map<string, Map<string, string[]>>(); // approval key -> question -> labels
   el.classList.toggle("insp-on", inspectorOn);
 
@@ -241,6 +246,7 @@ export function createThreadView(h: ThreadViewHandlers) {
 
   function turnKeyOf(itemId: string): string | null {
     if (!rt) return null;
+    if (agentId) return `ag:${agentId}`;
     let id: string | null = itemId;
     // Walk up sub-agent parents to the top-level item.
     for (let i = 0; i < 6 && id; i++) {
@@ -257,8 +263,42 @@ export function createThreadView(h: ThreadViewHandlers) {
     return "pre";
   }
 
+  function renderAgent(): void {
+    if (!rt || !agentId) return;
+    const t = rt.tool(agentId);
+    hero.hidden = true;
+    convo.hidden = false;
+    const nearBottom = pinned;
+    const pending: { text: string; at: number }[] = rt.a.agentOutbox?.get(agentId) ?? [];
+    const segs = t ? agentSegments(rt, t, continuations(rt, t), pending, agentNow(rt, t), rs) : [];
+    const keys = new Set(segs.map((x) => x.key));
+    for (const child of Array.from(convo.children)) if (!keys.has((child as HTMLElement).dataset.turn!)) child.remove();
+    let prev: HTMLElement | null = null;
+    segs.forEach((seg, i) => {
+      let node = convo.querySelector<HTMLElement>(`:scope > [data-turn="${CSS.escape(seg.key)}"]`);
+      const fresh = !node;
+      if (!node) {
+        node = document.createElement("div");
+        node.className = "tv-turn";
+        node.dataset.turn = seg.key;
+        if (!fullRender) node.classList.add("is-new");
+      }
+      morphInner(node, seg.html);
+      node.classList.toggle("is-last", i === segs.length - 1);
+      const want: ChildNode | null = prev ? prev.nextSibling : convo.firstChild;
+      if (want !== node || fresh) convo.insertBefore(node, want);
+      prev = node;
+    });
+    dirtyTurns.clear();
+    fullRender = false;
+    linkPaths();
+    if (nearBottom) toBottom();
+    updateJump();
+  }
+
   function renderConvo(): void {
     if (!rt) return;
+    if (agentId) return renderAgent();
     const segs = segments(rt);
     const empty = !segs.length && !engine.queued(rt);
     hero.hidden = !empty;
@@ -373,15 +413,36 @@ export function createThreadView(h: ThreadViewHandlers) {
     morphInner(hero, html);
   }
 
+  /** The sub-agent on screen, if any, and whether it's working. */
+  function agentState(): { name: string; live: boolean; waiting: boolean } | null {
+    const t = rt && agentId ? rt.tool(agentId) : null;
+    if (!rt || !t) return null;
+    const st = agentStatus(rt, t);
+    return { name: displayName(rt, t), live: isLiveStatus(st), waiting: st === "waiting" || (isLiveStatus(st) && rt.approvals.length > 0) };
+  }
+
   function renderHead(): void {
     if (!rt) return;
+    el.classList.toggle("is-agent", !!agentId);
     const m = rt.meta;
-    if (document.activeElement !== titleEl) titleEl.textContent = m.title;
-    titleEl.classList.toggle("is-naming", engine.naming.has(m.id));
+    const ag = agentState();
+    if (document.activeElement !== titleEl) titleEl.textContent = ag ? ag.name : m.title;
+    titleEl.title = ag ? `Sub-agent of “${m.title}”. Double-click to rename` : "Double-click to rename";
+    titleEl.classList.toggle("is-naming", !ag && engine.naming.has(m.id));
     folderChip.querySelector("span")!.textContent = folderLabel(m.cwd);
     folderChip.title = rt.order.length ? `${m.cwd} (click to copy)` : `${m.cwd} (click to change)`;
     const paneAsk = engine.paneAsk(rt);
-    const st = rt.approvals.length || paneAsk ? "waiting" : rt.busy || rt.run === "starting" ? "running" : "";
+    const st = ag
+      ? ag.waiting
+        ? "waiting"
+        : ag.live
+          ? "running"
+          : ""
+      : rt.approvals.length || paneAsk
+        ? "waiting"
+        : rt.busy || rt.run === "starting"
+          ? "running"
+          : "";
     liveDot.hidden = !st;
     liveDot.className = `tv-live-dot ${st}`;
     liveDot.title = st === "waiting" ? "Needs you" : "Working";
@@ -449,7 +510,10 @@ export function createThreadView(h: ThreadViewHandlers) {
           : "Stop (Esc)"
         : "Send (Enter)";
     sendBtn.disabled = !busy && !hasText && !approval;
-    input.placeholder = approval
+    const ag = agentState();
+    input.placeholder = ag && !approval
+      ? `Message ${ag.name}…`
+      : approval
       ? approval.kind === "question"
         ? "Or type your own answer…"
         : "Tell the agent what to do instead…"
@@ -458,7 +522,9 @@ export function createThreadView(h: ThreadViewHandlers) {
         : rt.order.length
           ? "Reply…"
           : `Ask ${HARNESS_LABEL[m.harness]} to do something…`;
-    footHint.innerHTML = approval
+    footHint.innerHTML = ag && !approval
+      ? `<kbd>Enter</kbd> send<i></i>the main agent passes it on<i></i><kbd>Esc</kbd> back to the thread`
+      : approval
       ? approval.kind === "question"
         ? `Pick an answer, or type your own<i></i><kbd>Esc</kbd> skip`
         : `<kbd>Enter</kbd> ${approval.kind === "plan" ? "approve" : "allow"}<i></i><kbd>Esc</kbd> ${approval.kind === "plan" ? "keep planning" : "decline"}<i></i>type to steer instead`
@@ -814,9 +880,8 @@ export function createThreadView(h: ThreadViewHandlers) {
 
   // Live elapsed clock in the "working" line, without re-rendering the turn.
   window.setInterval(() => {
-    if (!rt?.busy) return;
-    const t = convo.querySelector<HTMLElement>("[data-elapsed]");
-    if (t) t.textContent = fmtDuration(Date.now() - Number(t.dataset.elapsed));
+    if (!rt?.busy && !agentId) return;
+    for (const t of el.querySelectorAll<HTMLElement>("[data-elapsed]")) t.textContent = fmtDuration(Date.now() - Number(t.dataset.elapsed));
   }, 1000);
 
   // ---------------------------------------------------------------- changes
@@ -832,6 +897,7 @@ export function createThreadView(h: ThreadViewHandlers) {
         }
         const k = turnKeyOf(c.id);
         schedule(false, k ?? undefined);
+        if (agentId) renderHead();
         break;
       }
       case "reset":
@@ -850,6 +916,7 @@ export function createThreadView(h: ThreadViewHandlers) {
         scheduleInspector();
         break;
       case "approvals":
+        el.classList.toggle("has-approval", rt.approvals.length > 0);
         renderSheet();
         renderComposer();
         renderHead();
@@ -886,9 +953,52 @@ export function createThreadView(h: ThreadViewHandlers) {
     schedule(true);
   }
 
-  async function show(id: string | null, focusItem?: string): Promise<void> {
+  /** Goes into one of the thread's sub-agents, or back out (null). */
+  function setAgent(next: string | null, notify = true): void {
+    if (next === agentId) return;
+    const from = agentId;
+    agentId = next;
+    // A working sub-agent is followed at its newest step; a finished one
+    // reads from its brief down.
+    const t = next && rt ? rt.tool(next) : null;
+    pinned = !!t && isLiveStatus(t.status);
+    convo.innerHTML = "";
+    el.classList.add("switching", next ? "into-agent" : "out-of-agent");
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove("switching", "into-agent", "out-of-agent")));
+    renderHead();
+    renderComposer();
+    schedule(true);
+    if (notify && rt) h.onAgent?.(rt.meta.id, next);
+    if (!next && from && rt) {
+      // Back in the thread: land on the card that started it.
+      const back = from;
+      requestAnimationFrame(() => focusStep(back));
+    } else if (next) {
+      requestAnimationFrame(() => (pinned ? toBottom() : (scroll.scrollTop = 0)));
+      focusComposer();
+    }
+  }
+
+  function focusStep(stepId: string): void {
+    rs.flash = stepId;
+    schedule(true);
+    window.setTimeout(() => {
+      const node = convo.querySelector<HTMLElement>(`[data-step="${CSS.escape(stepId)}"]`);
+      node?.scrollIntoView({ block: "center", behavior: "smooth" });
+      pinned = false;
+    }, 80);
+    window.setTimeout(() => {
+      if (rs.flash === stepId) {
+        rs.flash = null;
+        schedule(true);
+      }
+    }, 1600);
+  }
+
+  async function show(id: string | null, focusItem?: string, agent?: string): Promise<void> {
     const next = engine.get(id);
     if (next !== rt) {
+      agentId = agent ?? null;
       off?.();
       off = null;
       rt = next;
@@ -903,6 +1013,7 @@ export function createThreadView(h: ThreadViewHandlers) {
       pinned = true;
       el.classList.toggle("is-none", !rt);
       if (!rt) return;
+      el.classList.toggle("has-approval", rt.approvals.length > 0);
       setToolBase(rt.meta.cwd);
       off = rt.on(onChange);
       input.value = rt.a.draft ?? "";
@@ -912,15 +1023,20 @@ export function createThreadView(h: ThreadViewHandlers) {
       renderAll();
       void engine.ensureLoaded(rt).then(() => {
         if (rt === next) {
+          // A sub-agent that isn't in the conversation (any more): the thread.
+          if (agentId && !next!.tool(agentId)) setAgent(null);
+          const done = agentId ? !isLiveStatus(next!.tool(agentId)!.status) : false;
+          if (done) pinned = false;
           schedule(true);
           renderAll();
-          requestAnimationFrame(toBottom);
+          requestAnimationFrame(() => (done ? (scroll.scrollTop = 0) : toBottom()));
         }
       });
       void refreshBranch();
     }
+    else if (rt && (agent ?? null) !== agentId) setAgent(agent ?? null, false);
     engine.markSeen(rt);
-    if (rt && focusItem) {
+    if (rt && focusItem && !agentId) {
       rs.flash = focusItem;
       schedule(true);
       window.setTimeout(() => {
@@ -1120,6 +1236,13 @@ export function createThreadView(h: ThreadViewHandlers) {
       engine.flash(rt, "warn", blocked);
       return;
     }
+    if (agentId) {
+      const to = agentId;
+      clearInput();
+      pinned = true;
+      await engine.sendToAgent(rt, to, text);
+      return;
+    }
     const extra = await threadBriefs(text, rt);
     const imgs = attachments.filter((x): x is Extract<Attachment, { kind: "image" }> => x.kind === "image");
     const files = attachments.flatMap((x) => (x.kind === "file" ? [x.path] : []));
@@ -1209,6 +1332,12 @@ export function createThreadView(h: ThreadViewHandlers) {
         e.preventDefault();
         engine.decide(rt, a.key, { behavior: "deny", message: input.value.trim() || undefined });
         clearInput();
+        return;
+      }
+      // In a sub-agent, Esc is the way back (stopping is the thread's).
+      if (agentId) {
+        e.preventDefault();
+        if (!input.value) setAgent(null);
         return;
       }
       if (rt.busy) {
@@ -1481,7 +1610,8 @@ export function createThreadView(h: ThreadViewHandlers) {
         writePref(INSPECTOR_KEY, inspectorOn);
         el.classList.toggle("insp-on", inspectorOn);
         renderInspector();
-      } else if (what === "terminal") h.onContinueInTerminal(rt);
+      } else if (what === "back") setAgent(null);
+      else if (what === "terminal") h.onContinueInTerminal(rt);
       else if (what === "menu") h.onThreadMenu(rt.meta.id, head);
       else if (what === "folder") {
         if (!rt.order.length) void pickFolder();
@@ -1537,8 +1667,18 @@ export function createThreadView(h: ThreadViewHandlers) {
         h.onOpenFile(act.dataset.path!);
         break;
       case "goto":
-        void show(rt.meta.id, id);
+        if (rt.tool(id) && (rt.tool(id)!.name === "Agent" || rt.tool(id)!.name === "Task")) setAgent(id);
+        else void show(rt.meta.id, id);
         break;
+      case "open-agent":
+        e.stopPropagation();
+        setAgent(id);
+        break;
+      case "copy-report": {
+        const t = rt.tool(id);
+        if (t) copyText(agentReportText(rt, t), act);
+        break;
+      }
       case "retry": {
         const last = [...rt.order].reverse().map((x) => rt!.items.get(x)).find((it) => it?.kind === "user");
         if (last?.kind === "user") void engine.send(rt, last.text);
@@ -1616,6 +1756,17 @@ export function createThreadView(h: ThreadViewHandlers) {
         if (rt.approvals[0]) submitAnswers(rt.approvals[0]);
         break;
     }
+  });
+
+  // Esc leaves a sub-agent for its thread (the composer keeps its own Esc
+  // for declining an approval).
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !agentId || e.defaultPrevented || !el.isConnected || el.offsetParent === null) return;
+    const tgt = e.target as HTMLElement | null;
+    if (tgt && (tgt === input || tgt.isContentEditable || tgt.closest(".th-menu, .tv-pop, [role=dialog]"))) return;
+    if (document.querySelector(".th-menu")) return;
+    e.preventDefault();
+    setAgent(null);
   });
 
   el.addEventListener("keydown", (e) => {
@@ -1712,8 +1863,11 @@ export function createThreadView(h: ThreadViewHandlers) {
     if (titleEl.contentEditable !== "plaintext-only") return;
     titleEl.contentEditable = "false";
     titleEl.classList.remove("editing");
-    if (rt && save) engine.rename(rt, titleEl.textContent ?? "");
-    if (rt) titleEl.textContent = rt.meta.title;
+    if (rt && save) {
+      if (agentId) engine.renameAgent(rt, agentId, titleEl.textContent ?? "");
+      else engine.rename(rt, titleEl.textContent ?? "");
+    }
+    if (rt) titleEl.textContent = agentState()?.name ?? rt.meta.title;
   };
   titleEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter") {
@@ -1785,6 +1939,7 @@ export function createThreadView(h: ThreadViewHandlers) {
     show,
     focusComposer,
     current: () => rt,
+    currentAgent: () => agentId,
     startRename(): void {
       titleEl.dispatchEvent(new MouseEvent("dblclick"));
     },

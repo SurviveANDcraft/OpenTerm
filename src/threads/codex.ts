@@ -100,7 +100,75 @@ export function cleanCommand(cmd: unknown): string {
   return q === "'" ? inner.replace(/''/g, "'") : inner;
 }
 
-function mapItem(rt: Runtime, item: any, at: number, final: boolean): void {
+/** Codex sub-agents run as threads of their own: child thread id -> the
+ *  spawnAgent call that started it, whose card their items nest under. */
+function kids(rt: Runtime): Map<string, string> {
+  return (rt.a.codexKids ??= new Map<string, string>());
+}
+
+/** Where a notification belongs: the main conversation (null), a
+ *  sub-agent's card (its spawn call id), or nowhere we know of (false). */
+function ownerOf(rt: Runtime, threadId: unknown): string | null | false {
+  if (typeof threadId !== "string" || !threadId || !rt.meta.sessionId || threadId === rt.meta.sessionId) return null;
+  return kids(rt).get(threadId) ?? false;
+}
+
+const AGENT_STATUS: Record<string, ToolItem["status"]> = {
+  pendingInit: "running",
+  running: "running",
+  completed: "done",
+  shutdown: "done",
+  errored: "error",
+  notFound: "error",
+  interrupted: "stopped",
+};
+
+/** Every collab call reports the last known state of the agents it touched;
+ *  the spawn call's card follows it (spawning returns long before the agent
+ *  is done). */
+function noteAgentStates(rt: Runtime, item: any, at: number): void {
+  const states = item.agentsStates ?? {};
+  for (const [thread, state] of Object.entries<any>(states)) {
+    const t = rt.tool(kids(rt).get(thread) ?? "");
+    if (!t || !state?.status) continue;
+    const next = AGENT_STATUS[state.status];
+    if (!next || (t.status === next && !(state.message && next === "done" && !t.output))) continue;
+    if (t.status === "waiting" && next === "running") continue;
+    t.status = next;
+    if (next !== "running") t.endAt ??= at;
+    else t.endAt = undefined;
+    if (typeof state.message === "string" && state.message.trim() && next !== "running") t.output = state.message;
+    rt.touch(t.id);
+  }
+}
+
+/** Replays what a sub-agent's thread said before its spawn call named it. */
+function releaseHeld(rt: Runtime, threads: string[]): void {
+  const held: Map<string, { msg: any; at: number }[]> | undefined = rt.a.codexHeld;
+  if (!held) return;
+  for (const th of threads) {
+    const list = held.get(th);
+    if (!list) continue;
+    held.delete(th);
+    for (const r of list) codex.ingest(rt, NO_IO, r.msg, r.at);
+  }
+}
+
+/** Sub-agent items never write or end turns. */
+const NO_IO: IO = { live: false, write() {}, endTurn() {}, externalTurn() {}, notice() {} };
+
+const COLLAB_VERB: Record<string, string> = {
+  wait: "wait",
+  sendInput: "message",
+  sendMessage: "message",
+  followupTask: "message",
+  resumeAgent: "resume",
+  closeAgent: "close",
+  interruptAgent: "interrupt",
+  listAgents: "list",
+};
+
+function mapItem(rt: Runtime, item: any, at: number, final: boolean, parent: string | null = null): void {
   const id = String(item.id ?? "");
   if (!id) return;
   switch (item.type) {
@@ -111,7 +179,7 @@ function mapItem(rt: Runtime, item: any, at: number, final: boolean): void {
         if (item.text) ex.text = item.text;
         ex.done = final;
         rt.touch(id);
-      } else if (!final || item.text) rt.add({ id, kind: "text", parent: null, at, text: item.text ?? "", done: final } as TextItem);
+      } else if (!final || item.text) rt.add({ id, kind: "text", parent, at, text: item.text ?? "", done: final } as TextItem);
       return;
     }
     case "reasoning": {
@@ -124,18 +192,18 @@ function mapItem(rt: Runtime, item: any, at: number, final: boolean): void {
           ex.endAt = at;
         }
         rt.touch(id);
-      } else rt.add({ id, kind: "thinking", parent: null, at, text, done: final, endAt: final ? at : undefined } as ThinkingItem);
+      } else rt.add({ id, kind: "thinking", parent, at, text, done: final, endAt: final ? at : undefined } as ThinkingItem);
       return;
     }
     case "commandExecution":
-      upsertTool(rt, id, "Bash", { command: cleanCommand(item.command), cwd: item.cwd }, at, final, () => ({
+      upsertTool(rt, id, "Bash", { command: cleanCommand(item.command), cwd: item.cwd }, at, final, parent, () => ({
         status: item.status === "completed" ? (item.exitCode && item.exitCode !== 0 ? "error" : "done") : item.status === "declined" ? "denied" : item.status === "failed" ? "error" : "running",
         output: item.aggregatedOutput ?? undefined,
         result: { exitCode: item.exitCode, durationMs: item.durationMs },
       }));
       return;
     case "fileChange":
-      upsertTool(rt, id, "Patch", { changes: item.changes ?? [] }, at, final, () => ({
+      upsertTool(rt, id, "Patch", { changes: item.changes ?? [] }, at, final, parent, () => ({
         status: item.status === "completed" ? "done" : item.status === "declined" ? "denied" : item.status === "failed" ? "error" : "running",
         result: { changes: item.changes ?? [] },
       }));
@@ -146,32 +214,63 @@ function mapItem(rt: Runtime, item: any, at: number, final: boolean): void {
         }
       return;
     case "mcpToolCall":
-      upsertTool(rt, id, `mcp__${item.server}__${item.tool}`, item.arguments ?? {}, at, final, () => ({
+      upsertTool(rt, id, `mcp__${item.server}__${item.tool}`, item.arguments ?? {}, at, final, parent, () => ({
         status: item.status === "completed" ? (item.error ? "error" : "done") : item.status === "failed" ? "error" : "running",
         output: item.error?.message ?? (item.result?.content ?? []).map((c: any) => c?.text ?? "").join("\n"),
       }));
       return;
     case "dynamicToolCall":
-      upsertTool(rt, id, item.tool ?? "tool", item.arguments ?? {}, at, final, () => ({
+      upsertTool(rt, id, item.tool ?? "tool", item.arguments ?? {}, at, final, parent, () => ({
         status: final ? (item.success === false ? "error" : "done") : "running",
         output: (item.contentItems ?? []).map((c: any) => c?.text ?? "").join("\n"),
       }));
       return;
     case "webSearch":
-      upsertTool(rt, id, "WebSearch", { query: item.query ?? item.action?.query ?? "" }, at, final, () => ({
+      upsertTool(rt, id, "WebSearch", { query: item.query ?? item.action?.query ?? "" }, at, final, parent, () => ({
         status: final ? "done" : "running",
       }));
       return;
-    case "collabAgentToolCall":
-      upsertTool(rt, id, "Agent", { description: (item.prompt ?? "Sub-agent").split("\n")[0].slice(0, 80), prompt: item.prompt }, at, final, () => ({
-        status: item.status === "completed" ? "done" : item.status === "failed" ? "error" : "running",
-      }));
+    case "collabAgentToolCall": {
+      const threads: string[] = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(String) : [];
+      if (item.tool === "spawnAgent" || item.tool === undefined) {
+        for (const th of threads) kids(rt).set(th, id);
+        const prompt = typeof item.prompt === "string" ? item.prompt : "";
+        upsertTool(
+          rt,
+          id,
+          "Agent",
+          { description: prompt.trim().split("\n")[0].slice(0, 80) || "Sub-agent", prompt, model: item.model ?? undefined, threads },
+          at,
+          final,
+          parent,
+          () => {
+            // Spawned is not finished: the agent's own state says when it is.
+            const state = threads.map((th) => item.agentsStates?.[th]?.status).find(Boolean);
+            const failed = item.status === "failed";
+            const mapped = state ? AGENT_STATUS[state] : undefined;
+            return { status: failed ? "error" : mapped ?? "running" };
+          }
+        );
+        if (final) {
+          // upsertTool stamps the end on completion; a running agent has none yet.
+          const t = rt.tool(id);
+          if (t && t.status === "running") t.endAt = undefined;
+        }
+      } else {
+        const names = threads.map((th) => rt.tool(kids(rt).get(th) ?? "")?.input?.description).filter(Boolean);
+        upsertTool(rt, id, "AgentCollab", { action: COLLAB_VERB[item.tool] ?? item.tool, agents: names, threads, count: threads.length, message: item.prompt ?? undefined }, at, final, parent, () => ({
+          status: item.status === "completed" ? "done" : item.status === "failed" ? "error" : item.status === "interrupted" ? "stopped" : "running",
+        }));
+      }
+      noteAgentStates(rt, item, at);
+      if (item.tool === "spawnAgent" || item.tool === undefined) releaseHeld(rt, threads);
       return;
+    }
     case "imageView":
-      upsertTool(rt, id, "Read", { file_path: item.path }, at, final, () => ({ status: final ? "done" : "running" }));
+      upsertTool(rt, id, "Read", { file_path: item.path }, at, final, parent, () => ({ status: final ? "done" : "running" }));
       return;
     case "contextCompaction":
-      if (final) rt.add({ id, kind: "notice", parent: null, at, tone: "info", text: "Context compacted. Older messages were summarised to make room." });
+      if (final && !parent) rt.add({ id, kind: "notice", parent: null, at, tone: "info", text: "Context compacted. Older messages were summarised to make room." });
       return;
   }
 }
@@ -183,14 +282,17 @@ function upsertTool(
   input: any,
   at: number,
   final: boolean,
+  parent: string | null,
   state: () => Partial<ToolItem>
 ): void {
   let t = rt.tool(id);
   if (!t) {
-    t = rt.add({ id, kind: "tool", parent: null, at, name, input, status: "running", children: [] }) as ToolItem;
-    rt.turnTools++;
-    rt.meta.activity = activityOf(t);
-    rt.emit({ t: "meta" });
+    t = rt.add({ id, kind: "tool", parent, at, name, input, status: "running", children: [] }) as ToolItem;
+    if (!parent) {
+      rt.turnTools++;
+      rt.meta.activity = activityOf(t);
+      rt.emit({ t: "meta" });
+    }
   } else t.input = { ...t.input, ...input };
   const next = state();
   if (t.status === "waiting" && next.status === "running") delete next.status;
@@ -205,7 +307,10 @@ function onServerRequest(rt: Runtime, io: IO, msg: any, at: number): void {
   const reply = (decision: string) => io.write({ id: msg.id, result: { decision } });
   if (msg.method === "item/commandExecution/requestApproval" || msg.method === "execCommandApproval") {
     const toolId = p.itemId ? String(p.itemId) : null;
-    if (toolId && !rt.tool(toolId)) upsertTool(rt, toolId, "Bash", { command: cleanCommand(p.command) }, at, false, () => ({}));
+    if (toolId && !rt.tool(toolId)) {
+      const owner = ownerOf(rt, p.threadId);
+      upsertTool(rt, toolId, "Bash", { command: cleanCommand(p.command) }, at, false, owner || null, () => ({}));
+    }
     rt.addApproval(
       { key, kind: "tool", toolId, tool: "Bash", input: { command: cleanCommand(p.command), cwd: p.cwd }, description: p.reason ?? undefined, canAlways: true, at },
       (d) => reply(d.behavior === "allow" ? (d.always ? "acceptForSession" : "accept") : "decline")
@@ -351,6 +456,55 @@ export const codex: Adapter = {
       return;
     }
     const p = msg.params ?? {};
+    // A sub-agent's own thread: its items go under its card; its turns,
+    // usage and plan are its own business, not the conversation's.
+    const owner = msg.method === "thread/started" ? null : ownerOf(rt, p.threadId);
+    if (owner !== null) {
+      if (owner === false) {
+        // Its spawn call hasn't named it yet: hold on until it does.
+        const held: Map<string, any[]> = (rt.a.codexHeld ??= new Map());
+        const list = held.get(p.threadId) ?? [];
+        if (list.length < 2000) list.push({ msg, at });
+        held.set(p.threadId, list);
+        return;
+      }
+      switch (msg.method) {
+        case "item/started":
+        case "item/completed":
+          if (p.item && p.item.type !== "userMessage") mapItem(rt, p.item, at, msg.method === "item/completed", owner);
+          return;
+        case "item/agentMessage/delta":
+        case "item/reasoning/summaryTextDelta":
+        case "item/reasoning/textDelta": {
+          const think = msg.method !== "item/agentMessage/delta";
+          const itemId = String(p.itemId);
+          let it = rt.items.get(itemId) as TextItem | ThinkingItem | undefined;
+          if (!it) it = rt.add({ id: itemId, kind: think ? "thinking" : "text", parent: owner, at, text: "", done: false } as TextItem) as TextItem;
+          it.text += p.delta ?? "";
+          rt.touch(it.id);
+          return;
+        }
+        case "item/commandExecution/outputDelta": {
+          const t = rt.tool(String(p.itemId));
+          if (t) {
+            t.output = ((t.output ?? "") + (p.delta ?? "")).slice(-20000);
+            rt.touch(t.id);
+          }
+          return;
+        }
+        case "turn/completed": {
+          const t = rt.tool(owner);
+          const status = p.turn?.status;
+          if (t && (t.status === "running" || t.status === "streaming")) {
+            t.status = status === "failed" ? "error" : status === "interrupted" ? "stopped" : "done";
+            t.endAt = at;
+            rt.touch(t.id);
+          }
+          return;
+        }
+      }
+      return;
+    }
     switch (msg.method) {
       case "thread/started":
         if (p.thread?.id && !rt.meta.sessionId) rt.meta.sessionId = p.thread.id;
@@ -437,6 +591,17 @@ export const codex: Adapter = {
       case "turn/completed": {
         const turn = p.turn ?? {};
         const interrupted = s.interrupting || turn.status === "interrupted";
+        // Sub-agents whose finish was never reported can't outlive the turn
+        // that waited on them.
+        if (turn.status === "completed")
+          for (const tid of kids(rt).values()) {
+            const t = rt.tool(tid);
+            if (t && t.status === "running") {
+              t.status = "done";
+              t.endAt = at;
+              rt.touch(t.id);
+            }
+          }
         s.interrupting = false;
         s.turnId = null;
         s.external = false;

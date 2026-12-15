@@ -22,6 +22,8 @@ import { mcpConfigFor, toolsSignature } from "./appTools";
 import { defaultModel } from "./model";
 import { ClaudeTranscriptReader, importTranscript, journalLine, transcriptRecords, type ImportedJournal, type JournalRecord } from "./importTranscript";
 import { codexLive } from "./live";
+import { normaliseAgents, relayInstruction, summarise } from "./subagents";
+import { isAgentTool } from "./tools";
 
 const ADAPTERS: Record<Harness, Adapter> = { claude, codex };
 /** An idle agent process is put to sleep after this long; the next prompt
@@ -130,6 +132,9 @@ function normaliseMeta(m: any): ThreadMeta | null {
     unread: !!m.unread,
     lastOutcome: m.lastOutcome ?? null,
     activity: typeof m.activity === "string" ? m.activity : "",
+    agents: normaliseAgents(m.agents),
+    agentNames: m.agentNames && typeof m.agentNames === "object" ? m.agentNames : undefined,
+    agentHidden: Array.isArray(m.agentHidden) ? m.agentHidden.map(String) : undefined,
     stats: { ...emptyStats(), ...(m.stats ?? {}) },
     location: m.location?.kind === "cloud" ? m.location : { kind: "local" },
     linked: !!m.linked,
@@ -196,10 +201,44 @@ class Engine {
         }
         approvals = n;
       }
+      // The sidebar's sub-agent tree follows its agents' progress.
+      if (c.t === "reset") this.agentsSoon(rt);
+      else if (c.t === "item") {
+        const it = rt.items.get(c.id);
+        if (it?.kind === "tool" && !it.parent && (isAgentTool(it.name) || it.name === "SendMessage" || it.name === "AgentCollab")) {
+          this.agentsSoon(rt);
+          // A message waiting to be passed on has been.
+          const out: { text: string; at: number }[] | undefined = rt.a.agentOutbox?.get(rt.a.agentOutboxFor);
+          if (out?.length && (it.name === "SendMessage" || it.name === "AgentCollab")) {
+            rt.a.agentOutbox.clear();
+            rt.emit({ t: "item", id: it.id });
+          }
+        }
+      }
       if (c.t === "status" || c.t === "meta" || c.t === "approvals") {
         this.listChanged();
         if (c.t === "meta") this.saveSoon();
       }
+    });
+  }
+
+  private agentsQueued = new Set<Runtime>();
+
+  /** Re-reads a thread's sub-agents for the sidebar, at most once a frame. */
+  private agentsSoon(rt: Runtime): void {
+    if (this.agentsQueued.has(rt)) return;
+    this.agentsQueued.add(rt);
+    requestAnimationFrame(() => {
+      this.agentsQueued.delete(rt);
+      const next = summarise(rt);
+      const prev = rt.meta.agents ?? [];
+      if (!next.length && !rt.loaded) return;
+      if (JSON.stringify(next) === JSON.stringify(prev)) return;
+      // Settled (not live) changes are worth keeping across restarts.
+      const settled = next.length !== prev.length || next.some((a, i) => a.status !== prev[i]?.status);
+      rt.meta.agents = next.length ? next : undefined;
+      this.listChanged();
+      if (settled) this.saveSoon();
     });
   }
 
@@ -619,6 +658,7 @@ class Engine {
             : "Done";
     rt.meta.updatedAt = at;
     rt.busy = false;
+    rt.a.agentOutbox?.clear();
     rt.emit({ t: "status" });
     rt.emit({ t: "meta" });
     if (rt.replaying) return;
@@ -1010,6 +1050,43 @@ class Engine {
       this.naming.delete(rt.meta.id);
       rt.emit({ t: "meta" });
     }
+  }
+
+  renameAgent(rt: Runtime, toolId: string, name: string): void {
+    const n = name.trim().slice(0, 120);
+    const names = { ...(rt.meta.agentNames ?? {}) };
+    if (n) names[toolId] = n;
+    else delete names[toolId];
+    rt.meta.agentNames = Object.keys(names).length ? names : undefined;
+    this.agentsSoon(rt);
+    rt.emit({ t: "meta" });
+  }
+
+  /** Takes a sub-agent off the sidebar (its history stays in the thread). */
+  closeAgent(rt: Runtime, toolId: string): void {
+    const hidden = new Set(rt.meta.agentHidden ?? []);
+    hidden.add(toolId);
+    rt.meta.agentHidden = [...hidden];
+    rt.meta.agents = (rt.meta.agents ?? []).filter((a) => a.id !== toolId);
+    if (!rt.meta.agents.length) rt.meta.agents = undefined;
+    this.listChanged();
+    rt.emit({ t: "meta" });
+  }
+
+  /** A message for one of the thread's sub-agents, passed on by the main
+   *  agent. Shows in the sub-agent's view until the main agent sends it. */
+  async sendToAgent(rt: Runtime, toolId: string, text: string): Promise<void> {
+    await this.ensureLoaded(rt);
+    const t = rt.tool(toolId);
+    text = text.trim();
+    if (!t || !text) return;
+    const box: Map<string, { text: string; at: number }[]> = (rt.a.agentOutbox ??= new Map());
+    box.clear();
+    box.set(toolId, [{ text, at: Date.now() }]);
+    rt.a.agentOutboxFor = toolId;
+    rt.emit({ t: "item", id: toolId });
+    const name = rt.meta.agentNames?.[toolId] || String(t.input?.description || "sub-agent");
+    await this.send(rt, `@[${name}] ${text}`, [], [], [], relayInstruction(rt, t));
   }
 
   rename(rt: Runtime, title: string): void {

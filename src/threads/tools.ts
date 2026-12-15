@@ -89,7 +89,25 @@ export function lookOf(t: Pick<ToolItem, "name" | "input">): ToolLook {
       return L("globe", "Searched the web", "Searching the web", String(i.query ?? ""), false, "output");
     case "Task":
     case "Agent":
-      return L("robot", "Agent", "Agent", String(i.description ?? firstLine(i.prompt, 60) ?? "Sub-agent"), false, "agent");
+      return L("robot", "Agent", "Agent", String(i.description || firstLine(i.prompt, 60) || "Sub-agent"), false, "agent");
+    case "SendMessage":
+      return L("robot", "Messaged", "Messaging", String(i.to ?? "a sub-agent"), false, "output");
+    case "AgentCollab": {
+      // Codex talking to the sub-agents it spawned.
+      const who: string[] = Array.isArray(i.agents) ? i.agents.map(String) : [];
+      const n = Number(i.count) || who.length;
+      const target = who.length === 1 ? who[0] : n > 1 ? `${n} sub-agents` : "";
+      const A: Record<string, [string, string]> = {
+        wait: ["Waited for", "Waiting for"],
+        message: ["Messaged", "Messaging"],
+        resume: ["Resumed", "Resuming"],
+        close: ["Closed", "Closing"],
+        interrupt: ["Interrupted", "Interrupting"],
+        list: ["Checked on sub-agents", "Checking on sub-agents"],
+      };
+      const [verb, active] = A[String(i.action)] ?? ["Coordinated", "Coordinating"];
+      return L("robot", verb, active, i.action === "list" ? "" : target || "a sub-agent", false, "none");
+    }
     case "TaskCreate":
       return L("listChecks", "Added a step", "Adding a step", String(i.subject ?? ""), false, "none");
     case "TaskUpdate":

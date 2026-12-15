@@ -429,95 +429,6 @@
   color: var(--status-wait);
 }
 
-/* sub-agents under a working thread */
-.ts-children {
-  display: flex;
-  flex-direction: column;
-  margin: 0 0 3px 10px;
-  padding-left: 9px;
-  border-left: 1px solid var(--th-line-2);
-}
-
-.ts-child,
-.ts-fleet {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 8px;
-  corner-shape: var(--corner-shape, superellipse(1.6));
-  font-size: 11.3px;
-  color: var(--text-faint);
-  text-align: left;
-}
-
-.ts-child:hover,
-.ts-fleet:hover {
-  background: var(--bg-hover);
-  color: var(--text-dim);
-}
-
-.ts-child-dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--text-faint);
-}
-
-.ts-child.is-running {
-  color: var(--text-dim);
-}
-
-.ts-child.is-running .ts-child-dot {
-  background: var(--status-sub);
-  animation: th-breathe 1.4s ease-in-out infinite;
-}
-
-.ts-child.is-error .ts-child-dot {
-  background: var(--status-err);
-}
-
-.ts-child-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ts-fleet-bar {
-  flex: 1;
-  display: flex;
-  gap: 2px;
-  height: 4px;
-}
-
-.ts-fleet-bar i {
-  flex: 1;
-  border-radius: 2px;
-  background: var(--th-fill-3);
-}
-
-.ts-fleet-bar i.seg-done {
-  background: var(--status-run);
-}
-
-.ts-fleet-bar i.seg-running,
-.ts-fleet-bar i.seg-streaming {
-  background: color-mix(in srgb, var(--status-sub) 60%, transparent);
-  animation: th-breathe 1.4s ease-in-out infinite;
-}
-
-.ts-fleet-bar i.seg-error {
-  background: var(--status-err);
-}
-
-.ts-fleet-n {
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 .ts-empty {
   padding: 14px 10px;
   font-size: 12px;
@@ -1544,30 +1455,131 @@ code.tv-target {
   margin-top: 6px;
 }
 
-/* sub-agent card */
-.tv-step.is-agent > .tv-step-row .tv-step-icon {
-  color: var(--status-sub);
-}
-
+/* sub-agent, inline: set in from the timeline on a hairline, no card */
 .tv-agent {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px 10px 12px;
-  border-radius: 14px;
-  corner-shape: var(--corner-shape, superellipse(1.6));
-  background: var(--th-surface);
-  border: 1px solid var(--th-line);
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--status-sub) 55%, transparent);
-  max-height: 560px;
-  overflow-y: auto;
+  gap: 12px;
+  margin: 2px 0 6px 5px;
+  padding: 2px 0 2px 16px;
 }
 
-.tv-agent-brief {
+/* the hairline runs from the row's node down the whole sub-agent */
+.tv-agent::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -6px;
+  bottom: 4px;
+  width: 1px;
+  background: linear-gradient(180deg, var(--th-line-2), var(--th-line) 85%, transparent);
+}
+
+.tv-agent-sec {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
+}
+
+.tv-agent-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+.tv-agent-label span {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--text-faint);
+}
+
+.tv-agent-label span::before {
+  content: "·";
+  margin-right: 8px;
+  opacity: 0.6;
+}
+
+.tv-agent-prompt {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.tv-agent .tv-steps.nested {
+  margin-top: 0;
+  margin-left: -8px;
+}
+
+.tv-agent-more {
+  align-self: flex-start;
+  margin: -2px 0 2px -2px;
+  padding: 2px 6px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.tv-agent-more:hover {
+  color: var(--text);
+  background: var(--th-fill-2);
+}
+
+.tv-agent-reply {
+  font-size: 13px;
+}
+
+.tv-agent-reply > :last-child {
+  margin-bottom: 0;
+}
+
+.tv-agent-wait {
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+.tv-agent-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  margin: -4px 0 0 -6px;
+  padding: 3px 6px;
+  border-radius: 7px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-faint);
+  transition:
+    color 120ms,
+    background 120ms;
+}
+
+.tv-agent-open svg {
+  transition: transform 160ms var(--th-ease);
+}
+
+.tv-agent-open:hover {
+  color: var(--text);
+  background: var(--th-fill-2);
+}
+
+.tv-agent-open:hover svg {
+  transform: translateX(2px);
 }
 
 .tv-agent-type {
@@ -1575,29 +1587,9 @@ code.tv-target {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 10.5px;
-  font-weight: 600;
-  color: var(--status-sub);
-  background: color-mix(in srgb, var(--status-sub) 13%, transparent);
-}
-
-.tv-agent-prompt {
-  font-size: 12px;
-  line-height: 1.55;
+  font-weight: 500;
   color: var(--text-dim);
-  white-space: pre-wrap;
-  max-height: 84px;
-  overflow: hidden;
-  mask-image: linear-gradient(180deg, #000 65%, transparent);
-}
-
-.tv-agent-report {
-  margin-top: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--th-line);
-}
-
-.tv-agent-report .tv-prose {
-  font-size: 12.8px;
+  background: var(--th-fill-2);
 }
 
 /* thinking */
@@ -2890,7 +2882,7 @@ code.tv-target {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--ui-font);
-  color: var(--status-sub);
+  color: var(--text-dim);
 }
 
 /* ---------------------------------------------------------------- hero (new thread) */
@@ -3467,7 +3459,7 @@ code.tv-target {
 }
 
 .tv-insp-agent.st-running .tv-insp-agent-dot {
-  background: var(--status-sub);
+  background: var(--accent);
   animation: th-breathe 1.4s ease-in-out infinite;
 }
 
@@ -5362,4 +5354,154 @@ code.tv-target {
 
 .ts-group.is-hidden .ts-group-head:hover {
   opacity: 0.85;
+}
+
+/* ================= sub-agents =================
+   Sub-agents sit under their thread like files under a folder: the same
+   rows, one step in, behind a disclosure arrow. */
+
+/* A folder with sub-agents in it gives every thread row a chevron column,
+   so titles stay aligned; the chevron sits in it with room on both sides. */
+.ts-group:has(.ts-twist) .ts-item:not(.ts-subitem) {
+  padding-left: 30px;
+}
+
+.ts-twist {
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  corner-shape: var(--corner-shape, superellipse(1.6));
+  color: var(--text-faint);
+  transition:
+    color 120ms,
+    background 120ms;
+}
+
+.ts-twist svg {
+  transition: transform 200ms var(--th-ease);
+}
+
+.ts-twist.is-open svg {
+  transform: rotate(90deg);
+}
+
+.ts-item:hover > .ts-twist {
+  color: var(--text-dim);
+}
+
+.ts-twist:hover {
+  color: var(--text);
+  background: var(--th-fill-2);
+}
+
+/* the tree folds as a grid row, so it animates to its own height */
+.ts-tree {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 260ms var(--th-ease),
+    opacity 160ms ease;
+}
+
+.ts-tree.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ts-tree-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding-left: 20px;
+}
+
+/* indent guide, straight down from the chevron */
+.ts-tree-inner::before {
+  content: "";
+  position: absolute;
+  left: 15.5px;
+  top: 0;
+  bottom: 3px;
+  border-left: 1px solid var(--th-line);
+}
+
+.ts-subitem {
+  animation: ts-sub-in 220ms var(--th-ease);
+}
+
+@keyframes ts-sub-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.ts-subitem .ts-more + .ts-more {
+  margin-left: -4px;
+}
+
+.ts-tree-more {
+  display: block;
+  width: 100%;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius);
+  corner-shape: var(--corner-shape, superellipse(1.6));
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+
+.ts-tree-more:hover {
+  color: var(--text-dim);
+  background: var(--bg-hover);
+}
+
+/* ---------------------------------------------------------------- the sub-agent view */
+
+/* Its composer talks to it; the thread's own settings stay with the thread. */
+.tv.is-agent .tv-pick,
+.tv.is-agent .tv-ctx,
+.tv.is-agent .tv-attach,
+.tv.is-agent [data-head="terminal"],
+.tv.is-agent .tv-head-main > .tv-live,
+.tv.is-agent .tv-plan,
+.tv.is-agent .tv-queue,
+.tv.is-agent .tv-pane-ask {
+  display: none !important;
+}
+
+.tv.switching.into-agent .tv-convo {
+  transform: translateX(14px);
+}
+
+.tv.switching.out-of-agent .tv-convo {
+  transform: translateX(-14px);
+}
+
+.tv-prompt.is-queued .tv-prompt-card {
+  opacity: 0.6;
+}
+
+.tv-agent-empty {
+  padding: 4px 0;
+  font-size: 12.5px;
+  color: var(--text-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ts-tree,
+  .ts-twist,
+  .ts-subitem {
+    transition: none;
+    animation: none;
+  }
 }
