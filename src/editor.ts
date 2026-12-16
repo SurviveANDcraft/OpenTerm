@@ -1,3 +1,4 @@
+import { markEnvEditor } from "./streamer";
 import { invoke } from "@tauri-apps/api/core";
 import {
   EditorView,
@@ -345,6 +346,7 @@ export function createFileEditor(handlers: FileEditorHandlers) {
     }
 
     savedContent = content;
+    markEnvEditor(el, name);
     view = new EditorView({
       state: buildState(content, languageFor(name)),
       parent: el,

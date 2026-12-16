@@ -23,6 +23,7 @@ import { prettyChord } from "./keybinds";
 import { paneDropZoneAt, type PaneDropZone } from "./paneDropZones";
 import { ACTIONS, type Action, type Dir, type Settings } from "./types";
 import { getTermTheme } from "./themes";
+import { TermRedactor } from "./streamer/termRedact";
 import { createPaneUsagePill, type AgentHarness, type PaneUsagePill } from "./usageLimits";
 import {
   markLabel,
@@ -313,6 +314,8 @@ export class PaneTerm {
   private lineCache: { rows: number[]; text: string[]; lower: string[]; alt: boolean } | null = null;
   private hlLayer: HTMLElement | null = null;
   private hlBoxes: HTMLElement[] = [];
+  /** Streamer mode's blur boxes over secrets (see streamer/termRedact.ts). */
+  private redactor: TermRedactor | null = null;
 
   constructor(id: string, settings: Settings, handlers: PaneHandlers) {
     this.id = id;
@@ -662,8 +665,13 @@ export class PaneTerm {
       this.hlLayer = document.createElement("div");
       this.hlLayer.className = "search-hl-layer";
       screen.appendChild(this.hlLayer);
+      this.redactor = new TermRedactor(this.term, screen, id, () => this.cellSize());
     }
-    this.term.onRender(() => this.renderHighlights());
+    this.term.onRender(() => {
+      // Redaction first: it's what has to be in this very frame.
+      this.redactor?.render();
+      this.renderHighlights();
+    });
 
     // ---- clipboard (Windows Terminal semantics) ----
     // Returning false keeps the key out of the PTY. Everything else falls
@@ -1647,6 +1655,7 @@ export class PaneTerm {
     if (this.ptyResizeTimer !== null) window.clearTimeout(this.ptyResizeTimer);
     this.observer.disconnect();
     this.offQueueChange();
+    this.redactor?.dispose();
     forgetPane(this.id);
     forgetPaneQueue(this.id);
     void killPty(this.id);

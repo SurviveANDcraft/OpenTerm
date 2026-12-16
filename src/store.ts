@@ -4,6 +4,7 @@ import {
   DEFAULT_KEYBINDS,
   DEFAULT_DICTATION,
   DEFAULT_SETTINGS,
+  DEFAULT_STREAMER,
   normalizeTitlebarWidgets,
   Session,
   Settings,
@@ -58,6 +59,7 @@ class Store {
         keybinds: { ...DEFAULT_KEYBINDS, ...(parsed.settings?.keybinds ?? {}) },
         dictation: { ...structuredClone(DEFAULT_DICTATION), ...(parsed.settings?.dictation ?? {}) },
         titlebarWidgets: normalizeTitlebarWidgets(parsed.settings?.titlebarWidgets),
+        streamer: { ...structuredClone(DEFAULT_STREAMER), ...(parsed.settings?.streamer ?? {}) },
       };
       // Embedded external terminals can't be restored (their HWND is gone), so
       // drop those leaves; a session left with nothing but externals disappears.

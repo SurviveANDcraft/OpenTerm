@@ -58,6 +58,7 @@ mod myexplorer;
 mod search;
 mod secrets;
 mod shell_integration;
+mod streamer;
 mod timers;
 mod usage;
 
@@ -2087,6 +2088,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             app_mcp::app_mcp_start,
+            streamer::streamer_detect,
+            streamer::streamer_set_capture_hidden,
             app_mcp::app_mcp_result,
             agent_host::agent_host_locate,
             agent_host::agent_host_spawn,

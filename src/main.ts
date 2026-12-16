@@ -1,6 +1,7 @@
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import "./usage.css";
+import { applyStreamerSettings, initStreamerMode, setStreamerMode, streamerActive, toggleCaptureHidden } from "./streamer";
 import "./searchModal.css";
 import "./tasks.css";
 import "./gitMap.css";
@@ -2877,6 +2878,7 @@ function openSettings(): void {
   settingsOpen = true;
   settingsView.reset(); // discard any unsaved edits from a previous visit, sync from live settings
   main.classList.add("settings-open");
+  settingsView.setShown(true);
   syncAllExternal(); // hide docked windows behind the settings page
   updateChrome();
 }
@@ -2886,6 +2888,7 @@ function closeSettings(): void {
   cancelRecording(); // don't leave a stray keydown listener if closed mid-recording
   settingsOpen = false;
   main.classList.remove("settings-open");
+  settingsView.setShown(false);
   updateChrome();
   const s = activeSession();
   if (s) requestAnimationFrame(() => fitSessionSoon(s));
@@ -3278,6 +3281,12 @@ function runAction(action: Action, e?: KeyboardEvent): void {
     case "restoreLast":
       trash.restore();
       break;
+    case "toggleStreamer":
+      setStreamerMode(streamerActive() ? "off" : "on");
+      break;
+    case "toggleCaptureHidden":
+      toggleCaptureHidden();
+      break;
     case "paste":
       pasteAtFocus();
       break;
@@ -3440,6 +3449,7 @@ const settingsView = createSettingsView({
     const hooksChanged = draft.agentHooks !== store.state.settings.agentHooks;
     store.state.settings = draft;
     applySettingsLive();
+    applyStreamerSettings();
     // Explicit toggle, so register even from a dev build (unlike the boot refresh).
     if (shellChanged) void syncShellIntegration(draft.shellIntegration);
     if (hooksChanged) void syncAgentHooks(draft.agentHooks);
@@ -4615,6 +4625,14 @@ async function boot(): Promise<void> {
   // that item should get a name like every other.
   startInboxAi();
   await store.load();
+  // Before any pane, editor or thread draws: streamer mode has to be up
+  // before the first secret could reach the screen.
+  initStreamerMode(titlebar.el.querySelector<HTMLElement>(".tb-tools")!, {
+    openSettings: () => {
+      openSettings();
+      settingsView.openStreamer();
+    },
+  });
   // Timers from the last run: re-armed, or filed as finished while closed.
   void initTimers();
   scanTaskDueDates();
