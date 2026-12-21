@@ -163,7 +163,7 @@ export function setMode(mode: StreamerSettings["mode"]): void {
  *  same key shown in two places opens in both. */
 const revealed = new Set<string>();
 let revealTimer: number | null = null;
-const REVEAL_MAX_MS = 20_000;
+const REVEAL_MAX_MS = 60_000;
 
 export function isRevealed(value: string): boolean {
   return revealed.size > 0 && revealed.has(value);
@@ -187,34 +187,76 @@ export function concealAll(): void {
   emit();
 }
 
-/** Reveals `value` while the pointer stays over `rect` (in client px,
- *  slightly padded); moving off it, scrolling, or the hard cap hides it again. */
-let peekRect: DOMRect | null = null;
+/** Reveals `value` while the pointer stays on it. `isOver(x, y)` answers
+ *  against where the value is *now*, so a re-render, streamed text pushing it
+ *  down or auto-scroll doesn't count as leaving: only the user moving the
+ *  pointer does. It hides again once the pointer has been off it for a moment, on Escape, on a click elsewhere, when the
+ *  window loses focus, or at the hard cap. */
+type IsOver = (x: number, y: number) => boolean;
+const PEEK_GRACE_MS = 650;
+let peekOver: IsOver | null = null;
+let peekX = 0;
+let peekY = 0;
+let peekTimer: number | null = null;
 let peekRaf = 0;
-function onPeekMove(e: PointerEvent): void {
-  const r = peekRect;
-  if (!r) return;
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
-    if (!peekRaf) peekRaf = requestAnimationFrame(() => ((peekRaf = 0), concealAll()));
+function peekCheck(): void {
+  peekRaf = 0;
+  if (!peekOver) return;
+  if (peekOver(peekX, peekY)) {
+    if (peekTimer !== null) window.clearTimeout(peekTimer);
+    peekTimer = null;
+    return;
   }
+  if (peekTimer === null) {
+    peekTimer = window.setTimeout(() => {
+      peekTimer = null;
+      // Re-check: the value may have come back under the pointer.
+      if (peekOver && !peekOver(peekX, peekY)) concealAll();
+    }, PEEK_GRACE_MS);
+  }
+}
+function onPeekMove(e: PointerEvent): void {
+  peekX = e.clientX;
+  peekY = e.clientY;
+  if (!peekRaf) peekRaf = requestAnimationFrame(peekCheck);
+}
+function onPeekDown(e: PointerEvent): void {
+  // A click anywhere but the revealed value hides it.
+  if (peekOver && !peekOver(e.clientX, e.clientY)) concealAll();
+}
+function onPeekKey(e: KeyboardEvent): void {
+  if (e.key === "Escape") concealAll();
 }
 function onPeekEnd(): void {
   concealAll();
 }
 function stopPeekWatch(): void {
-  if (!peekRect) return;
-  peekRect = null;
+  if (!peekOver) return;
+  peekOver = null;
+  if (peekTimer !== null) window.clearTimeout(peekTimer);
+  peekTimer = null;
+  if (peekRaf) cancelAnimationFrame(peekRaf);
+  peekRaf = 0;
   document.removeEventListener("pointermove", onPeekMove, true);
-  document.removeEventListener("wheel", onPeekEnd, true);
+  document.removeEventListener("pointerdown", onPeekDown, true);
+  document.removeEventListener("keydown", onPeekKey, true);
+  document.documentElement.removeEventListener("pointerleave", onPeekEnd);
   window.removeEventListener("blur", onPeekEnd);
 }
-export function peek(value: string, rect: DOMRect): void {
-  const pad = 6;
-  const had = !!peekRect;
-  peekRect = new DOMRect(rect.left - pad, rect.top - pad, rect.width + pad * 2, rect.height + pad * 2);
+export function peek(value: string, isOver: IsOver, x: number, y: number): void {
+  const had = !!peekOver;
+  if (had && !revealed.has(value)) {
+    // Another value: only one is open at a time.
+    revealed.clear();
+  }
+  peekOver = isOver;
+  peekX = x;
+  peekY = y;
   if (!had) {
-    document.addEventListener("pointermove", onPeekMove, true);
-    document.addEventListener("wheel", onPeekEnd, { capture: true, passive: true });
+    document.addEventListener("pointermove", onPeekMove, { capture: true, passive: true });
+    document.addEventListener("pointerdown", onPeekDown, true);
+    document.addEventListener("keydown", onPeekKey, true);
+    document.documentElement.addEventListener("pointerleave", onPeekEnd);
     window.addEventListener("blur", onPeekEnd);
   }
   reveal(value);

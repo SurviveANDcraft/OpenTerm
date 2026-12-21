@@ -338,11 +338,42 @@ function onPointerMove(e: PointerEvent): void {
   });
 }
 
+/** Whether (x, y) is on any instance of `value` on screen right now. Reads
+ *  the live ranges, so a re-render or scroll that moved it is followed. */
+function isOverValue(value: string, x: number, y: number): boolean {
+  const pad = 4;
+  for (const e of blocks.values()) {
+    for (const h of e.hits) {
+      if (h.value !== value) continue;
+      for (const r of Array.from(h.range.getClientRects())) {
+        if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The click that reveals must do nothing else: no link or file opening, no
+ *  row toggling, no selection or focus change underneath. */
+let swallowUntil = 0;
+function swallow(e: Event): void {
+  if (performance.now() > swallowUntil) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.type === "click") swallowUntil = 0;
+}
+const SWALLOWED = ["mousedown", "mouseup", "click", "dblclick", "auxclick"] as const;
+
 function onPointerDown(e: PointerEvent): void {
   if (e.button !== 0) return;
   const h = hitAt(e.clientX, e.clientY, e.target as Element | null);
   if (!h || isRevealed(h.value)) return;
-  peek(h.value, h.range.getBoundingClientRect());
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  swallowUntil = performance.now() + 1500;
+  const value = h.value;
+  peek(value, (x, y) => isOverValue(value, x, y), e.clientX, e.clientY);
+  hovered = null;
   hideHint();
   document.documentElement.classList.remove("ot-secret-hover");
 }
@@ -376,7 +407,8 @@ function start(): void {
   fullScan();
   scanFields();
   document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
-  document.addEventListener("pointerdown", onPointerDown, { capture: true });
+  window.addEventListener("pointerdown", onPointerDown, { capture: true });
+  for (const t of SWALLOWED) window.addEventListener(t, swallow, { capture: true });
   document.addEventListener("input", onFieldPeek, { capture: true });
   document.addEventListener("focusin", onFieldPeek, { capture: true });
   document.addEventListener("pointerdown", onFieldPeek, { capture: true });
@@ -400,7 +432,8 @@ function stop(): void {
   hideHint();
   document.documentElement.classList.remove("ot-secret-hover");
   document.removeEventListener("pointermove", onPointerMove, { capture: true });
-  document.removeEventListener("pointerdown", onPointerDown, { capture: true });
+  window.removeEventListener("pointerdown", onPointerDown, { capture: true });
+  for (const t of SWALLOWED) window.removeEventListener(t, swallow, { capture: true });
   document.removeEventListener("input", onFieldPeek, { capture: true });
   document.removeEventListener("focusin", onFieldPeek, { capture: true });
   document.removeEventListener("pointerdown", onFieldPeek, { capture: true });

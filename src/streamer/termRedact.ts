@@ -46,7 +46,8 @@ export class TermRedactor {
       e.preventDefault();
       e.stopPropagation();
       hideHint();
-      peek(this.values[i], (e.target as HTMLElement).getBoundingClientRect());
+      const value = this.values[i];
+      peek(value, (x, y) => this.isOver(value, x, y), e.clientX, e.clientY);
     });
     this.layer.addEventListener("pointermove", (e) => {
       const i = this.boxes.indexOf(e.target as HTMLElement);
@@ -65,6 +66,17 @@ export class TermRedactor {
     }
 
     this.off = onStreamerChange(() => this.render());
+  }
+
+/** Whether the pointer is on any box (shown now) that holds `value`. */
+  private isOver(value: string, x: number, y: number): boolean {
+    const pad = 4;
+    for (let i = 0; i < this.shown; i++) {
+      if (this.values[i] !== value) continue;
+      const r = this.boxes[i].getBoundingClientRect();
+      if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return true;
+    }
+    return false;
   }
 
   private spansFor(text: string, cfg: DetectConfig): Span[] {
