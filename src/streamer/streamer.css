@@ -136,6 +136,55 @@ html.ot-secret-hover * {
   opacity: 1;
 }
 
+.ot-secret-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ot-secret-hint-btn {
+  display: none;
+  height: 20px;
+  padding: 0 8px;
+  margin-right: -4px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+
+.ot-secret-hint-btn:hover {
+  background: color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+/* Rested on a value: the label becomes a small menu that can be reached. */
+.ot-secret-hint.menu {
+  pointer-events: auto;
+  padding: 4px 4px 4px 9px;
+}
+
+.ot-secret-hint.menu .ot-secret-hint-btn {
+  display: inline-block;
+  animation: ot-hint-btn-in 160ms var(--ease-out);
+}
+
+@keyframes ot-hint-btn-in {
+  from {
+    opacity: 0;
+    transform: translateX(-3px);
+  }
+}
+
+.streamer-allowed-empty {
+  font-size: 12px;
+  color: var(--text-dim, var(--text-muted));
+  padding: 2px 2px;
+}
+
 /* ---- title bar badge ------------------------------------------------------ */
 .tb-streamer {
   flex: none;

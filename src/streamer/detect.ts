@@ -16,6 +16,8 @@ export interface DetectConfig {
   userPaths: boolean;
   /** Lower-cased literal words to always hide. */
   terms: string[];
+  /** Exact texts never to hide (marked "Not a secret"). */
+  allow?: Set<string>;
 }
 
 export interface Span {
@@ -191,8 +193,9 @@ function mightContain(text: string, cfg: DetectConfig): boolean {
  *  line of a .env file: every value is hidden, whatever its name. */
 export function findSecrets(text: string, cfg: DetectConfig, env = false): Span[] {
   const out: Span[] = [];
+  const allow = cfg.allow && cfg.allow.size ? cfg.allow : null;
   const add = (start: number, end: number) => {
-    if (end > start) out.push({ start, end });
+    if (end > start && !(allow && allow.has(text.slice(start, end)))) out.push({ start, end });
   };
 
   if (env) {
@@ -288,7 +291,7 @@ export function findSecrets(text: string, cfg: DetectConfig, env = false): Span[
     if (out[i].start <= last.end) last.end = Math.max(last.end, out[i].end);
     else merged.push(out[i]);
   }
-  return merged;
+  return allow ? merged.filter((s) => !allow.has(text.slice(s.start, s.end))) : merged;
 }
 
 /** File names whose every value is a secret by convention. */

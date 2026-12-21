@@ -45,14 +45,14 @@ export class TermRedactor {
       if (i < 0 || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
-      hideHint();
+      hideHint(true);
       const value = this.values[i];
       peek(value, (x, y) => this.isOver(value, x, y), e.clientX, e.clientY);
     });
     this.layer.addEventListener("pointermove", (e) => {
       const i = this.boxes.indexOf(e.target as HTMLElement);
       if (i < 0 || isRevealed(this.values[i])) return hideHint();
-      showHint(e.clientX, e.clientY, "Hidden by streamer mode · click to reveal");
+      showHint(e.clientX, e.clientY, this.values[i]);
     });
     this.layer.addEventListener("pointerleave", () => hideHint());
     // Swallow the rest of the gesture so xterm never sees half of it.

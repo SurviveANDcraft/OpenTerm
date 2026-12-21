@@ -14,11 +14,13 @@ import {
   hiddenCount,
   isActive,
   onCountChange,
+  onNotSecret,
   onStreamerChange,
   reason,
   setCaptureHidden,
   setMode,
   toggleCaptureHidden,
+  unmarkNotSecret,
 } from "./state";
 
 export interface StreamerUiHandlers {
@@ -295,6 +297,14 @@ export function mountStreamerUi(tools: HTMLElement, handlers: StreamerUiHandlers
     paintQueued = true;
     queueMicrotask(paint);
   };
+
+  onNotSecret((value) => {
+    const short = value.length > 28 ? value.slice(0, 12) + "…" + value.slice(-10) : value;
+    showToast("Marked as not a secret", `“${short}” won't be hidden again. The list is in Settings › Appearance.`, {
+      label: "Undo",
+      run: () => unmarkNotSecret(value),
+    });
+  });
 
   onStreamerChange(() => {
     const on = isActive();

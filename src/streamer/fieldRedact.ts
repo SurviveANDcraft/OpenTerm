@@ -123,7 +123,7 @@ function box(t: Tracked, i: number): HTMLDivElement {
     // Keep focus and the caret where they are.
     e.preventDefault();
     e.stopPropagation();
-    hideHint();
+    hideHint(true);
     const value = t.values[t.boxes.indexOf(b!)];
     peek(value, (x, y) => overField(t, x, y), e.clientX, e.clientY);
   });
@@ -133,7 +133,10 @@ function box(t: Tracked, i: number): HTMLDivElement {
       e.stopPropagation();
     });
   }
-  b.addEventListener("pointermove", (e) => showHint(e.clientX, e.clientY, "Hidden by streamer mode · click to reveal"));
+  b.addEventListener("pointermove", (e) => {
+    const v = t.values[t.boxes.indexOf(b!)];
+    if (!isRevealed(v)) showHint(e.clientX, e.clientY, v);
+  });
   b.addEventListener("pointerleave", () => hideHint());
   // The box sits over the field: hand scrolling back to it.
   b.addEventListener("wheel", (e) => t.el.scrollBy(e.deltaX, e.deltaY), { passive: true });

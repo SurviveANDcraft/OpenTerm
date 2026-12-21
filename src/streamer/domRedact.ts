@@ -330,9 +330,9 @@ function onPointerMove(e: PointerEvent): void {
     const h = isActive() ? hitAt(lastX, lastY, target) : null;
     if (h !== hovered) {
       hovered = h;
-      if (h && !isRevealed(h.value)) showHint(lastX, lastY, "Hidden by streamer mode · click to reveal");
+      if (h && !isRevealed(h.value)) showHint(lastX, lastY, h.value);
       else hideHint();
-    } else if (h && !isRevealed(h.value)) showHint(lastX, lastY, null);
+    } else if (h && !isRevealed(h.value)) showHint(lastX, lastY, h.value);
     document.documentElement.classList.toggle("ot-secret-hover", !!h && !isRevealed(h.value));
   });
 }
@@ -373,7 +373,7 @@ function onPointerDown(e: PointerEvent): void {
   const value = h.value;
   peek(value, (x, y) => isOverValue(value, x, y), e.clientX, e.clientY);
   hovered = null;
-  hideHint();
+  hideHint(true);
   document.documentElement.classList.remove("ot-secret-hover");
 }
 
@@ -408,7 +408,7 @@ function stop(): void {
   setHiddenCount("app", 0);
   stopFields();
   hovered = null;
-  hideHint();
+  hideHint(true);
   document.documentElement.classList.remove("ot-secret-hover");
   document.removeEventListener("pointermove", onPointerMove, { capture: true });
   window.removeEventListener("pointerdown", onPointerDown, { capture: true });

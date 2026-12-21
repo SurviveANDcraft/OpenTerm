@@ -1530,6 +1530,54 @@ export function createSettingsView(handlers: SettingsHandlers) {
     });
     renderChips();
 
+    // Texts marked "Not a secret" from the hover menu. Marked live (saved
+    // straight away), so the draft follows the store here.
+    st.notSecrets ??= [];
+    const allowed = document.createElement("div");
+    allowed.className = "dict-chips streamer-allowed";
+    const renderAllowed = () => {
+      if (!st.notSecrets.length) {
+        const empty = document.createElement("span");
+        empty.className = "streamer-allowed-empty";
+        empty.textContent = "Nothing yet. Rest the pointer on hidden text for a moment and choose Not a secret.";
+        allowed.replaceChildren(empty);
+        return;
+      }
+      allowed.replaceChildren(
+        ...st.notSecrets.map((word, i) => {
+          const chip = document.createElement("span");
+          chip.className = "dict-chip";
+          chip.dataset.otNoredact = "";
+          const t = document.createElement("span");
+          t.textContent = word.length > 48 ? word.slice(0, 22) + "…" + word.slice(-22) : word;
+          t.title = word;
+          const x = btn("streamer-chip-x", "×", () => {
+            st.notSecrets.splice(i, 1);
+            markDirty();
+            renderAllowed();
+          });
+          x.title = "Hide it again";
+          chip.append(t, x);
+          return chip;
+        })
+      );
+    };
+    renderAllowed();
+    let seenAllowed = new Set(store.state.settings.streamer.notSecrets ?? []);
+    const offAllowed = onStreamerChange(() => {
+      // The section is rebuilt on every render: let go of old copies.
+      if (sectionBuilt && !sec.isConnected) return void offAllowed();
+      const now = new Set(store.state.settings.streamer.notSecrets ?? []);
+      let changed = false;
+      for (const v of now) if (!seenAllowed.has(v) && !st.notSecrets.includes(v)) (st.notSecrets.push(v), (changed = true));
+      for (const v of seenAllowed) {
+        const i = now.has(v) ? -1 : st.notSecrets.indexOf(v);
+        if (i >= 0) (st.notSecrets.splice(i, 1), (changed = true));
+      }
+      seenAllowed = now;
+      if (changed) renderAllowed();
+    });
+
     const sensitive = toggle(st.hideSensitiveScreens, (v) => {
       st.hideSensitiveScreens = v;
       markDirty();
@@ -1545,7 +1593,8 @@ export function createSettingsView(handlers: SettingsHandlers) {
       return h;
     };
 
-    const sec = section(
+    let sectionBuilt = false;
+    const sec: HTMLElement = section(
       "Streamer mode",
       "Hides keys, passwords and personal details on screen while you stream or record. Hover hidden text and click to see it for a moment.",
       [
@@ -1583,6 +1632,11 @@ export function createSettingsView(handlers: SettingsHandlers) {
           desc: "Your real name, clients, an address: any word here is hidden wherever it shows up.",
           keywords: "custom words names terms",
         }),
+        field("Not secrets", allowed, {
+          stack: true,
+          desc: "Text you marked as a false positive is never hidden. Remove one to hide it again.",
+          keywords: "false positive allow whitelist ignore not a secret",
+        }),
         sub("Screen capture"),
         field("Hide key and account settings", sensitive, {
           desc: "While streamer mode is on and Settings shows API keys or accounts, OpenTerm vanishes from OBS and screen shares. An amber frame shows you when it's hidden.",
@@ -1596,6 +1650,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
       { keywords: "streamer stream obs twitch youtube recording privacy secrets blur hide keys capture", className: "streamer-section" }
     );
     sec.id = "settings-streamer";
+    sectionBuilt = true;
     return sec;
   }
 

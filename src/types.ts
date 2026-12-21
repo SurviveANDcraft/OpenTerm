@@ -687,6 +687,8 @@ export interface StreamerSettings {
   userPaths: boolean;
   /** Words and names to always hide, as typed. */
   customTerms: string[];
+  /** Exact texts the user marked "Not a secret": never hidden. */
+  notSecrets: string[];
   /** Take the window out of captures while a settings page with keys or
    *  accounts is open. */
   hideSensitiveScreens: boolean;
@@ -704,6 +706,7 @@ export const DEFAULT_STREAMER: StreamerSettings = {
   ips: false,
   userPaths: false,
   customTerms: [],
+  notSecrets: [],
   hideSensitiveScreens: true,
 };
 

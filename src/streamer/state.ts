@@ -90,7 +90,7 @@ let cfgKey = "";
 function recompute(): void {
   const s = settings();
   const nowActive = s.mode === "on" || (s.mode === "auto" && (detected.length > 0 || (!detectedOnce && optimistic)));
-  const key = JSON.stringify([s.keys, s.secrets, s.emails, s.cards, s.ips, s.userPaths, s.customTerms]);
+  const key = JSON.stringify([s.keys, s.secrets, s.emails, s.cards, s.ips, s.userPaths, s.customTerms, s.notSecrets]);
   if (key !== cfgKey) {
     cfgKey = key;
     cfg = {
@@ -101,6 +101,7 @@ function recompute(): void {
       ips: s.ips,
       userPaths: s.userPaths,
       terms: s.customTerms.map((t) => t.trim().toLowerCase()).filter((t) => t.length >= 2),
+      allow: new Set(s.notSecrets ?? []),
     };
     configVersion++;
   }
@@ -156,6 +157,32 @@ export function setMode(mode: StreamerSettings["mode"]): void {
   settings().mode = mode;
   store.save();
   applyStreamerSettings();
+}
+
+// ---------------------------------------------------------------- false positives
+const notSecretListeners = new Set<(value: string) => void>();
+/** Called after the user marks a value "Not a secret" (for the undo toast). */
+export function onNotSecret(fn: (value: string) => void): () => void {
+  notSecretListeners.add(fn);
+  return () => notSecretListeners.delete(fn);
+}
+/** Never hide this exact text again (saved; listed in Settings › Appearance). */
+export function markNotSecret(value: string): void {
+  const s = settings();
+  s.notSecrets ??= [];
+  if (!s.notSecrets.includes(value)) s.notSecrets.push(value);
+  revealed.delete(value);
+  store.save();
+  recompute();
+  for (const fn of notSecretListeners) fn(value);
+}
+export function unmarkNotSecret(value: string): void {
+  const s = settings();
+  const i = s.notSecrets?.indexOf(value) ?? -1;
+  if (i < 0) return;
+  s.notSecrets.splice(i, 1);
+  store.save();
+  recompute();
 }
 
 // ---------------------------------------------------------------- reveal
