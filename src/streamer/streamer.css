@@ -29,11 +29,30 @@ html.ot-secret-hover * {
 }
 
 /* Inputs and text areas that hold a secret are blurred whole until clicked. */
-.ot-secret-field {
-  color: transparent !important;
-  -webkit-text-fill-color: transparent !important;
-  text-shadow: 0 0 7px color-mix(in srgb, var(--text) 85%, transparent) !important;
-  caret-color: var(--text) !important;
+/* ---- secrets inside text fields ------------------------------------------ */
+.ot-field-redact {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  overflow: hidden;
+  contain: strict;
+}
+
+.ot-field-mirror {
+  position: fixed;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  border: 0;
+  margin: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ot-field-secret {
+  position: fixed;
 }
 
 /* ---- hidden text in terminals --------------------------------------------- */

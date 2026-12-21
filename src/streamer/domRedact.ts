@@ -22,6 +22,7 @@ import {
   setHiddenCount,
 } from "./state";
 import { hideHint, showHint } from "./hint";
+import { checkField, refreshFields, scanFields, startFields, stopFields } from "./fieldRedact";
 
 const HL_HIDDEN = "ot-secret";
 const HL_REVEALED = "ot-secret-revealed";
@@ -180,6 +181,7 @@ function collectBlocks(root: Node, into: Dirty): void {
   if (root.nodeType !== Node.ELEMENT_NODE) return;
   const el = root as Element;
   if (el.closest(SKIP_SELECTOR)) return;
+  if (el.matches("input, textarea") || (el.firstElementChild && el.querySelector("input, textarea"))) queueFieldScan(el);
   // Most insertions (a message, a settings page, a list) hold no editor or
   // skipped region: one context lookup then serves every block inside.
   const shared: Ctx | null | undefined = el.querySelector(CONTEXT_MARKERS) ? undefined : contextOf(el);
@@ -278,23 +280,20 @@ function syncReveals(): void {
 }
 
 // ---------------------------------------------------------------- form fields
-// Highlights don't reach inside <input>/<textarea>, so a field holding a
-// secret is blurred whole until clicked.
-const FIELD_CLASS = "ot-secret-field";
-function checkField(el: Element | null): void {
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
-  if (el instanceof HTMLInputElement && !["text", "search", "url", "email", ""].includes(el.type)) return;
-  const cfg = contextOf(el)?.cfg ?? null;
-  const v = el.value;
-  const has = !!cfg && v.length >= 4 && v.length < 50_000 && findSecrets(v, cfg).length > 0;
-  const on = has && !el.dataset.otPeek;
-  el.classList.toggle(FIELD_CLASS, on);
-}
-function scanFields(): void {
-  for (const f of Array.from(document.querySelectorAll<HTMLElement>("input, textarea"))) checkField(f);
-}
-function clearFields(): void {
-  for (const f of Array.from(document.querySelectorAll<HTMLElement>(`.${FIELD_CLASS}`))) f.classList.remove(FIELD_CLASS);
+// Highlights don't reach inside <input>/<textarea>: fieldRedact covers just
+// the secrets in them. Fields added with the DOM are checked once their value
+// is in (it's often set right after insertion).
+let fieldScanQueued = false;
+const fieldRoots = new Set<Element>();
+function queueFieldScan(el: Element): void {
+  fieldRoots.add(el);
+  if (fieldScanQueued) return;
+  fieldScanQueued = true;
+  requestAnimationFrame(() => {
+    fieldScanQueued = false;
+    for (const r of fieldRoots) if (r.isConnected) r.matches("input, textarea") ? checkField(r) : scanFields(r);
+    fieldRoots.clear();
+  });
 }
 
 // ---------------------------------------------------------------- hover + click to reveal
@@ -378,23 +377,6 @@ function onPointerDown(e: PointerEvent): void {
   document.documentElement.classList.remove("ot-secret-hover");
 }
 
-function onFieldPeek(e: Event): void {
-  const el = e.target;
-  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
-  if (e.type === "pointerdown" && el.classList.contains(FIELD_CLASS)) {
-    el.dataset.otPeek = "1";
-    el.classList.remove(FIELD_CLASS);
-    const done = () => {
-      delete el.dataset.otPeek;
-      checkField(el);
-    };
-    el.addEventListener("pointerleave", done, { once: true });
-    el.addEventListener("blur", done, { once: true });
-    return;
-  }
-  checkField(el);
-}
-
 // ---------------------------------------------------------------- lifecycle
 function start(): void {
   if (observer || !supported) return;
@@ -405,13 +387,10 @@ function start(): void {
   observer = new MutationObserver(onMutations);
   observer.observe(document.body, { subtree: true, childList: true, characterData: true });
   fullScan();
-  scanFields();
+  startFields((el) => contextOf(el)?.cfg ?? null);
   document.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
   window.addEventListener("pointerdown", onPointerDown, { capture: true });
   for (const t of SWALLOWED) window.addEventListener(t, swallow, { capture: true });
-  document.addEventListener("input", onFieldPeek, { capture: true });
-  document.addEventListener("focusin", onFieldPeek, { capture: true });
-  document.addEventListener("pointerdown", onFieldPeek, { capture: true });
 }
 
 function stop(): void {
@@ -427,16 +406,13 @@ function stop(): void {
   if (countTimer !== null) window.clearTimeout(countTimer);
   countTimer = null;
   setHiddenCount("app", 0);
-  clearFields();
+  stopFields();
   hovered = null;
   hideHint();
   document.documentElement.classList.remove("ot-secret-hover");
   document.removeEventListener("pointermove", onPointerMove, { capture: true });
   window.removeEventListener("pointerdown", onPointerDown, { capture: true });
   for (const t of SWALLOWED) window.removeEventListener(t, swallow, { capture: true });
-  document.removeEventListener("input", onFieldPeek, { capture: true });
-  document.removeEventListener("focusin", onFieldPeek, { capture: true });
-  document.removeEventListener("pointerdown", onFieldPeek, { capture: true });
 }
 
 let seenVersion = -1;
@@ -458,7 +434,7 @@ export function startDomRedaction(): void {
       // next frame already reflects it.
       seenVersion = configVersion;
       fullScan();
-      scanFields();
+      refreshFields();
       return;
     }
     const r = anyRevealed();
