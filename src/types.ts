@@ -459,6 +459,8 @@ export const ACTIONS = {
   toggleAgents: "Toggle Agents panel",
   toggleWorkspace: "Switch Panes ⇄ Threads",
   restoreLast: "Undo last close (session, pane or task)",
+  toggleStreamer: "Streamer mode (toggle)",
+  toggleCaptureHidden: "Hide window from screen capture (toggle)",
   paste: "Paste",
 } as const;
 
@@ -499,6 +501,8 @@ export const DEFAULT_KEYBINDS: Record<Action, string> = {
   toggleAgents: "Ctrl+Shift+A",
   toggleWorkspace: "Ctrl+Shift+Space",
   restoreLast: "Ctrl+Shift+U",
+  toggleStreamer: "Ctrl+Shift+M",
+  toggleCaptureHidden: "Ctrl+Shift+H",
   // Last on purpose: a saved setup that already gave Ctrl+Shift+V to another
   // action keeps that action, since the first match wins (see actionForChord).
   paste: "Ctrl+Shift+V",
@@ -662,7 +666,49 @@ export interface Settings {
   timerDuckAudio: boolean;
   /** Timers: the watch face in the expanded view (see timerFaces.ts). */
   timerFace: string;
+  /** Streamer mode: hide secrets on screen while streaming or recording. */
+  streamer: StreamerSettings;
 }
+
+/** Streamer mode (see src/streamer). */
+export interface StreamerSettings {
+  /** auto: on while a streaming/recording app runs. */
+  mode: "auto" | "on" | "off";
+  /** Where to hide things. */
+  terminals: boolean;
+  editor: boolean;
+  app: boolean;
+  /** What to hide. */
+  keys: boolean;
+  secrets: boolean;
+  emails: boolean;
+  cards: boolean;
+  ips: boolean;
+  userPaths: boolean;
+  /** Words and names to always hide, as typed. */
+  customTerms: string[];
+  /** Exact texts the user marked "Not a secret": never hidden. */
+  notSecrets: string[];
+  /** Take the window out of captures while a settings page with keys or
+   *  accounts is open. */
+  hideSensitiveScreens: boolean;
+}
+
+export const DEFAULT_STREAMER: StreamerSettings = {
+  mode: "auto",
+  terminals: true,
+  editor: true,
+  app: true,
+  keys: true,
+  secrets: true,
+  emails: true,
+  cards: true,
+  ips: false,
+  userPaths: false,
+  customTerms: [],
+  notSecrets: [],
+  hideSensitiveScreens: true,
+};
 
 export type TitlebarWidgetId = "session" | "path" | "media" | "timer" | "clock";
 
@@ -798,6 +844,7 @@ export const DEFAULT_SETTINGS: Settings = {
   timerRingSound: true,
   timerDuckAudio: true,
   timerFace: "ring",
+  streamer: structuredClone(DEFAULT_STREAMER),
 };
 
 export interface AppState {

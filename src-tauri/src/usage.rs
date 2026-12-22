@@ -289,14 +289,14 @@ pub(crate) fn price_for<'a>(
 // ===================================================================
 
 #[derive(Clone, Debug)]
-struct ProcInfo {
+pub(crate) struct ProcInfo {
     pid: u32,
     ppid: u32,
-    name: String,
+    pub(crate) name: String,
 }
 
 #[cfg(windows)]
-fn snapshot_processes() -> Vec<ProcInfo> {
+pub(crate) fn snapshot_processes() -> Vec<ProcInfo> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -335,7 +335,7 @@ fn snapshot_processes() -> Vec<ProcInfo> {
 }
 
 #[cfg(not(windows))]
-fn snapshot_processes() -> Vec<ProcInfo> {
+pub(crate) fn snapshot_processes() -> Vec<ProcInfo> {
     Vec::new()
 }
 

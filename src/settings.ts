@@ -35,6 +35,17 @@ import { attachSlider } from "./segSlide";
 import { DEFAULT_LIVE_MODEL, DEFAULT_VOICE, VOICES } from "./voice/liveSession";
 import { previewVoice, type VoicePreview } from "./voice/preview";
 import { clearSecret, hasSecret, saveSecret, secretInfo, storageLabel, testSecret, type SecretName } from "./secrets";
+import {
+  detectedApps,
+  listApps,
+  onStreamerChange,
+  refreshDetection,
+  setSensitiveScreen,
+  streamerActive,
+  streamerReason,
+  toggleCaptureHidden,
+} from "./streamer";
+import { captureHidden } from "./streamer/state";
 
 /** One backup on disk, as described by the `list_backups` command. */
 export interface BackupInfo {
@@ -80,7 +91,7 @@ const CATEGORIES: { id: CatId; label: string; desc: string; icon: string }[] = [
   {
     id: "appearance",
     label: "Appearance",
-    desc: "Theme, fonts, shell and how your terminals look.",
+    desc: "Theme, fonts, shell, streamer mode and how your terminals look.",
     icon: svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/>'),
   },
   {
@@ -533,7 +544,46 @@ export function createSettingsView(handlers: SettingsHandlers) {
     emptyEl.hidden = !searching || total > 0;
     moveIndicator();
     emptyEl.textContent = `No settings match “${query.trim()}”.`;
+    syncSensitive();
   }
+
+  // ---------------------------------------------------------------- streamer mode
+  // Pages that show API keys or account emails. While one is on screen and
+  // streamer mode is on, the window is taken out of screen capture.
+  const SENSITIVE_CATS: CatId[] = ["accounts", "ai"];
+  let shown = false;
+  function syncSensitive(): void {
+    let sensitive = false;
+    if (shown) {
+      if (el.classList.contains("searching")) {
+        sensitive = SENSITIVE_CATS.some((c) => {
+          const catEl = content.querySelector<HTMLElement>(`.settings-cat[data-cat="${c}"]`);
+          return !!catEl && !catEl.hidden;
+        });
+      } else {
+        sensitive = SENSITIVE_CATS.includes(activeCat);
+      }
+    }
+    setSensitiveScreen("settings", sensitive);
+  }
+
+  // Built once: it follows live streamer state while Settings is open.
+  const streamerStatus = document.createElement("span");
+  streamerStatus.className = "streamer-status";
+  const captureBtn = btn("btn-secondary", "Hide now", () => toggleCaptureHidden());
+  const paintStreamerStatus = () => {
+    const on = streamerActive();
+    streamerStatus.classList.toggle("on", on);
+    const apps = detectedApps();
+    streamerStatus.textContent = on
+      ? `Active: ${streamerReason()}`
+      : apps.length
+        ? `${listApps(apps)} running, but streamer mode is off`
+        : streamerReason();
+    captureBtn.textContent = captureHidden() ? "Show again" : "Hide now";
+  };
+  onStreamerChange(paintStreamerStatus);
+  paintStreamerStatus();
 
   function markDirty(): void {
     dirty = true;
@@ -561,6 +611,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
     body.scrollTop = 0;
     el.classList.toggle("stats-active", activeCat === "stats");
     if (activeCat === "stats") statsTab.refresh();
+    void refreshDetection();
     // Opening settings is the moment the list needs to be current — a backup
     // written a second ago should already be in it.
     void loadBackups();
@@ -1382,6 +1433,252 @@ export function createSettingsView(handlers: SettingsHandlers) {
     return wrap;
   }
 
+  // ---------------------------------------------------------------- streamer section
+  function streamerSection(s: Settings): HTMLElement {
+    const st = s.streamer;
+
+    const notice = document.createElement("div");
+    notice.className = "streamer-notice";
+    notice.innerHTML =
+      "<span><b>Beta: a safety net, not a guarantee.</b> Streamer mode is still being improved. It catches common keys, tokens, passwords " +
+      "and personal details, but it can miss things it doesn't recognise, and anything shown before it " +
+      "turns on was already shown. Keep real secrets off screen when you can, and rotate any key that leaks.</span>";
+
+    // What it looks like, drawn statically so it shows even while it's off.
+    const sample = document.createElement("div");
+    sample.className = "streamer-preview";
+    sample.dataset.otNoredact = "";
+    sample.setAttribute("aria-hidden", "true");
+    const line = (k: string, v: string) =>
+      `<div><span class="k">${k}</span><span class="streamer-sample-blur">${v}</span></div>`;
+    sample.innerHTML =
+      line("ANTHROPIC_API_KEY=", "sk-ant-api03-Zx81kQe7Lp0Wn5") +
+      line("DATABASE_URL=postgres://app:", "Hq7vTr29xM") +
+      `<div><span class="k">git config user.email </span><span class="streamer-sample-blur">you@example.com</span></div>`;
+
+    const mode = segmented(
+      [
+        { value: "auto", label: "Auto" },
+        { value: "on", label: "Always on" },
+        { value: "off", label: "Off" },
+      ],
+      st.mode,
+      (v) => {
+        st.mode = v;
+        markDirty();
+      }
+    );
+
+    const flag = (key: "terminals" | "editor" | "app" | "keys" | "secrets" | "emails" | "cards" | "ips" | "userPaths") =>
+      toggle(st[key], (v) => {
+        st[key] = v;
+        markDirty();
+      });
+
+    // Custom words, as chips.
+    const chips = document.createElement("div");
+    chips.className = "dict-chips";
+    const chipInput = document.createElement("input");
+    chipInput.type = "text";
+    chipInput.className = "dict-chip-input";
+    chipInput.placeholder = "Add a name, client, address…";
+    chipInput.spellcheck = false;
+    chipInput.dataset.otNoredact = "";
+    const renderChips = () => {
+      chips.replaceChildren(
+        ...st.customTerms.map((word, i) => {
+          const chip = document.createElement("span");
+          chip.className = "dict-chip";
+          // The words themselves are what must never be on stream.
+          chip.dataset.otNoredact = "";
+          const t = document.createElement("span");
+          t.textContent = word;
+          const x = btn("streamer-chip-x", "×", () => {
+            st.customTerms.splice(i, 1);
+            markDirty();
+            renderChips();
+            chipInput.focus();
+          });
+          x.title = `Remove ${word}`;
+          chip.append(t, x);
+          return chip;
+        }),
+        chipInput
+      );
+    };
+    const addTerms = (raw: string) => {
+      const have = new Set(st.customTerms.map((w) => w.toLowerCase()));
+      let changed = false;
+      for (const w of raw.split(/[,\n]/).map((x) => x.trim()).filter((x) => x.length >= 2)) {
+        if (have.has(w.toLowerCase())) continue;
+        have.add(w.toLowerCase());
+        st.customTerms.push(w);
+        changed = true;
+      }
+      if (changed) {
+        markDirty();
+        renderChips();
+      }
+      chipInput.value = "";
+      chipInput.focus();
+    };
+    chipInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === ",") {
+        e.preventDefault();
+        addTerms(chipInput.value);
+      } else if (e.key === "Backspace" && !chipInput.value && st.customTerms.length) {
+        st.customTerms.pop();
+        markDirty();
+        renderChips();
+        chipInput.focus();
+      }
+    });
+    chipInput.addEventListener("paste", (e) => {
+      const text = e.clipboardData?.getData("text") ?? "";
+      if (/[,\n]/.test(text)) {
+        e.preventDefault();
+        addTerms(text);
+      }
+    });
+    chipInput.addEventListener("blur", () => {
+      if (chipInput.value.trim()) addTerms(chipInput.value);
+    });
+    chips.addEventListener("click", (e) => {
+      if (e.target === chips) chipInput.focus();
+    });
+    renderChips();
+
+    // Texts marked "Not a secret" from the hover menu. Marked live (saved
+    // straight away), so the draft follows the store here.
+    st.notSecrets ??= [];
+    const allowed = document.createElement("div");
+    allowed.className = "dict-chips streamer-allowed";
+    const renderAllowed = () => {
+      if (!st.notSecrets.length) {
+        const empty = document.createElement("span");
+        empty.className = "streamer-allowed-empty";
+        empty.textContent = "Nothing yet. Rest the pointer on hidden text for a moment and choose Not a secret.";
+        allowed.replaceChildren(empty);
+        return;
+      }
+      allowed.replaceChildren(
+        ...st.notSecrets.map((word, i) => {
+          const chip = document.createElement("span");
+          chip.className = "dict-chip";
+          chip.dataset.otNoredact = "";
+          const t = document.createElement("span");
+          t.textContent = word.length > 48 ? word.slice(0, 22) + "…" + word.slice(-22) : word;
+          t.title = word;
+          const x = btn("streamer-chip-x", "×", () => {
+            st.notSecrets.splice(i, 1);
+            markDirty();
+            renderAllowed();
+          });
+          x.title = "Hide it again";
+          chip.append(t, x);
+          return chip;
+        })
+      );
+    };
+    renderAllowed();
+    let seenAllowed = new Set(store.state.settings.streamer.notSecrets ?? []);
+    const offAllowed = onStreamerChange(() => {
+      // The section is rebuilt on every render: let go of old copies.
+      if (sectionBuilt && !sec.isConnected) return void offAllowed();
+      const now = new Set(store.state.settings.streamer.notSecrets ?? []);
+      let changed = false;
+      for (const v of now) if (!seenAllowed.has(v) && !st.notSecrets.includes(v)) (st.notSecrets.push(v), (changed = true));
+      for (const v of seenAllowed) {
+        const i = now.has(v) ? -1 : st.notSecrets.indexOf(v);
+        if (i >= 0) (st.notSecrets.splice(i, 1), (changed = true));
+      }
+      seenAllowed = now;
+      if (changed) renderAllowed();
+    });
+
+    const sensitive = toggle(st.hideSensitiveScreens, (v) => {
+      st.hideSensitiveScreens = v;
+      markDirty();
+    });
+
+    const kb = (a: "toggleStreamer" | "toggleCaptureHidden") => prettyChord(s.keybinds[a]);
+
+    const sub = (text: string) => {
+      const h = document.createElement("h3");
+      h.className = "streamer-subhead";
+      h.textContent = text;
+      h.dataset.search = `streamer ${text}`.toLowerCase();
+      return h;
+    };
+
+    let sectionBuilt = false;
+    const sec: HTMLElement = section(
+      "Streamer mode",
+      "Hides keys, passwords and personal details on screen while you stream or record. Hover hidden text and click to see it for a moment.",
+      [
+        notice,
+        sample,
+        field("Turn on", mode, {
+          desc: "Auto turns it on while OBS, Streamlabs, XSplit, Twitch Studio, vMix, Bandicam, Camtasia, Loom or a similar app is running.",
+          keywords: "obs stream recording twitch youtube live",
+        }),
+        field("Status", streamerStatus, { keywords: "detected running" }),
+        sub("Where"),
+        field("Terminals", flag("terminals"), { desc: "Every pane, including agents and full-screen apps." }),
+        field("Editor and files", flag("editor"), {
+          desc: "Code, Markdown and previews. In .env files every value is hidden.",
+          keywords: "env dotenv",
+        }),
+        field("Threads and panels", flag("app"), {
+          desc: "Threads, the Agents panel, the inbox, tasks and the rest of the app.",
+        }),
+        sub("What"),
+        field("API keys and tokens", flag("keys"), {
+          desc: "OpenAI, Anthropic, OpenRouter, GitHub, AWS, Google, Stripe, Supabase, Slack, JWTs, private keys and 40+ more.",
+        }),
+        field("Passwords and secrets", flag("secrets"), {
+          desc: "Values of password=, token:, secret… plus database URLs, Bearer tokens and secret URL parameters.",
+        }),
+        field("Email addresses", flag("emails")),
+        field("Card numbers", flag("cards"), { desc: "Only numbers that pass the card checksum." }),
+        field("Public IP addresses", flag("ips"), { desc: "Off by default: it can catch version numbers like 1.2.3.4." }),
+        field("Your username in paths", flag("userPaths"), {
+          desc: "C:\\Users\\you shows as C:\\Users\\•••. Off by default: it's in every prompt.",
+        }),
+        field("Always hide", chips, {
+          stack: true,
+          desc: "Your real name, clients, an address: any word here is hidden wherever it shows up.",
+          keywords: "custom words names terms",
+        }),
+        field("Not secrets", allowed, {
+          stack: true,
+          desc: "Text you marked as a false positive is never hidden. Remove one to hide it again.",
+          keywords: "false positive allow whitelist ignore not a secret",
+        }),
+        sub("Screen capture"),
+        field("Hide key and account settings", sensitive, {
+          desc: "While streamer mode is on and Settings shows API keys or accounts, OpenTerm vanishes from OBS and screen shares. An amber frame shows you when it's hidden.",
+          keywords: "capture obs window exclude",
+        }),
+        field("Hide the whole window", captureBtn, {
+          desc: `Works any time, even with streamer mode off. Shortcut: ${kb("toggleCaptureHidden")}. Streamer mode on/off: ${kb("toggleStreamer")}.`,
+          keywords: "panic capture obs hide window",
+        }),
+      ],
+      { keywords: "streamer stream obs twitch youtube recording privacy secrets blur hide keys capture", className: "streamer-section" }
+    );
+    sec.id = "settings-streamer";
+    const secTitle = sec.querySelector(".settings-section-head h2");
+    if (secTitle) {
+      const beta = document.createElement("span");
+      beta.className = "streamer-beta";
+      beta.textContent = "Beta";
+      secTitle.appendChild(beta);
+    }
+    sectionBuilt = true;
+    return sec;
+  }
+
   // ---------------------------------------------------------------- render
   function render(): void {
     const s = draft;
@@ -1558,6 +1855,8 @@ export function createSettingsView(handlers: SettingsHandlers) {
         { keywords: "editor file font zoom" }
       )
     );
+
+    cats.appearance.push(streamerSection(s));
 
     // ==================== Terminal ====================
     const SHELL_PRESETS: { label: string; value: string }[] = [
@@ -2403,5 +2702,19 @@ export function createSettingsView(handlers: SettingsHandlers) {
     reset,
     /** Jump straight to one category (e.g. from the dictation tray menu). */
     openCategory: (id: CatId) => selectCategory(id),
+    /** Main tells the view when the page is on screen (for streamer mode's
+     *  capture hiding of key and account pages). */
+    setShown: (v: boolean) => {
+      shown = v;
+      syncSensitive();
+    },
+    /** Opens Appearance scrolled to the streamer mode section. */
+    openStreamer: () => {
+      selectCategory("appearance");
+      requestAnimationFrame(() => {
+        const sec = content.querySelector<HTMLElement>("#settings-streamer");
+        sec?.scrollIntoView({ block: "start", behavior: "smooth" });
+      });
+    },
   };
 }
