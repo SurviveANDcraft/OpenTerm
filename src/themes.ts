@@ -545,6 +545,13 @@ export function applyTheme(id: string): void {
   // Mono's white or Nord's pale blue.
   const onAccent = luminance(activeTheme.vars["--accent"]) > 0.5 ? "#14151a" : "#ffffff";
   style.setProperty("--on-accent", onAccent);
+  // The "Wild" themes paint --bg-app as a gradient. That's fine as a
+  // background on its own, but inside color-mix() or another gradient it makes
+  // the whole declaration invalid (the element loses its background or text
+  // color). Those spots use --bg-app-solid: the color itself, or the
+  // gradient's first stop.
+  const bg = activeTheme.vars["--bg-app"];
+  style.setProperty("--bg-app-solid", bg.match(/#[0-9a-f]{3,8}/i)?.[0] ?? activeTheme.vars["--bg-pane"]);
 }
 
 // ---------------------------------------------------------------- terminal colors

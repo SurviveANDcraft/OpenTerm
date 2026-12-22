@@ -59,8 +59,8 @@ import { perl } from "@codemirror/legacy-modes/mode/perl";
  *  the CodeMirror theme. Syntax hues come from the `--syn-*` vars, which light
  *  themes override with darker, higher-contrast variants. */
 const palette = {
-  bg: "var(--bg-app)",
-  gutterBg: "var(--bg-app)",
+  bg: "var(--bg-app-solid)",
+  gutterBg: "var(--bg-app-solid)",
   raised: "var(--bg-raised)",
   border: "var(--border-soft)",
   text: "var(--text)",

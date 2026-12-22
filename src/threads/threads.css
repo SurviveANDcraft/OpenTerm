@@ -18,7 +18,7 @@
   --th-fill-3: color-mix(in srgb, var(--text) 11%, transparent);
   --th-surface: color-mix(in srgb, var(--text) 3%, var(--bg-pane));
   --th-raised: color-mix(in srgb, var(--text) 6%, var(--bg-pane));
-  --th-sunk: color-mix(in srgb, var(--bg-app) 70%, var(--bg-pane));
+  --th-sunk: color-mix(in srgb, var(--bg-app-solid) 70%, var(--bg-pane));
   --th-add: var(--success);
   --th-del: var(--danger);
   --th-wait: var(--status-wait);
@@ -1686,7 +1686,7 @@ code.tv-target {
   padding: 9px 12px 10px;
   border-radius: 0 0 13px 13px;
   corner-shape: var(--corner-shape, superellipse(1.6));
-  background: color-mix(in srgb, var(--bg-app) 85%, var(--bg-pane));
+  background: color-mix(in srgb, var(--bg-app-solid) 85%, var(--bg-pane));
   border: 1px solid var(--th-line);
   font-family: var(--mono);
   font-size: 11.5px;
@@ -1704,7 +1704,7 @@ code.tv-target {
 
 .tv-out.is-err {
   color: color-mix(in srgb, var(--status-err) 75%, var(--text));
-  background: color-mix(in srgb, var(--status-err) 6%, var(--bg-app));
+  background: color-mix(in srgb, var(--status-err) 6%, var(--bg-app-solid));
 }
 
 .tv-out-wait {
@@ -1714,7 +1714,7 @@ code.tv-target {
   border: 1px solid var(--th-line);
   font-size: 11.5px;
   color: var(--text-faint);
-  background: color-mix(in srgb, var(--bg-app) 85%, var(--bg-pane));
+  background: color-mix(in srgb, var(--bg-app-solid) 85%, var(--bg-pane));
 }
 
 .tv-clip {
@@ -3822,7 +3822,7 @@ code.tv-target {
   align-items: center;
   justify-content: center;
   padding: 56px 32px 32px;
-  background: color-mix(in srgb, var(--bg-app) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-app-solid) 88%, transparent);
   backdrop-filter: blur(10px);
   cursor: zoom-out;
 }

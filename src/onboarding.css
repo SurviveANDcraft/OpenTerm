@@ -10,7 +10,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--bg-app) 86%, transparent);
+  background: color-mix(in srgb, var(--bg-app-solid) 86%, transparent);
   backdrop-filter: blur(14px) saturate(1.15);
   animation: ob-veil-in 240ms var(--ease-out);
   transition: background 320ms var(--ease-out);

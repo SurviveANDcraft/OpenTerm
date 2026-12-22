@@ -14,7 +14,8 @@ export type InboxKind =
   | "github-outdated"
   | "harness-update"
   | "assistant"
-  | "timer";
+  | "timer"
+  | "recap";
 
 export interface InboxItem {
   id: string;
@@ -72,6 +73,7 @@ export const KIND_TITLE: Record<InboxKind, string> = {
   "harness-update": "Agent CLI update",
   assistant: "Assistant",
   timer: "Timer",
+  recap: "Year recap",
 };
 
 /** One-line explanation of when each kind fires, shown next to its toggle in
@@ -89,6 +91,7 @@ export const KIND_HINT: Record<InboxKind, string> = {
   "harness-update": "An installed agent CLI (Claude Code, Codex, …) has a newer version",
   assistant: "The assistant pinged you, e.g. when something you asked it to watch is done",
   timer: "A timer you set has finished",
+  recap: "Your yearly recap of agent usage is ready (once a year, in December)",
 };
 
 const MAX_ITEMS = 200;

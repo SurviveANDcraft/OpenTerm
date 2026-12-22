@@ -229,7 +229,7 @@ fn pricing_path() -> Option<PathBuf> {
     DATA_DIR.get().map(|d| d.join("pricing.json"))
 }
 
-fn load_pricing() -> HashMap<String, ModelPrice> {
+pub(crate) fn load_pricing() -> HashMap<String, ModelPrice> {
     let seeded = seed_prices();
     let Some(path) = pricing_path() else {
         return seeded;
@@ -263,7 +263,7 @@ fn load_pricing() -> HashMap<String, ModelPrice> {
 /// Resolves a transcript's model string against the price table. Exact match
 /// first, then longest-prefix, so dated snapshots (`claude-haiku-4-5-20251001`)
 /// resolve to their base entry without needing their own row.
-fn price_for<'a>(
+pub(crate) fn price_for<'a>(
     table: &'a HashMap<String, ModelPrice>,
     model: &str,
     speed: Option<&str>,
@@ -471,7 +471,7 @@ fn registry() -> &'static Mutex<Registry> {
 
 /// App data directory, set once at startup before any pricing or link file is
 /// touched. Everything that persists hangs off this.
-static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+pub(crate) static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 fn links_path() -> Option<PathBuf> {
     DATA_DIR.get().map(|d| d.join("usage-links.json"))
@@ -861,6 +861,7 @@ fn parse_claude_session(
     let mut per_day: HashMap<String, DayUsage> = HashMap::new();
     let mut tools: HashMap<String, u64> = HashMap::new();
     let mut models_seen: Vec<String> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
 
     for line in reader.lines().map_while(Result::ok) {
         if line.trim().is_empty() {
@@ -920,6 +921,27 @@ fn parse_claude_session(
             if let Some(c) = v.get("cwd").and_then(Value::as_str) {
                 out.cwd = Some(c.to_string());
             }
+        }
+
+        // Claude Code writes one record per content block (thinking, text,
+        // each tool_use), every one repeating the whole message's `usage`.
+        // Tool calls are counted on every record; tokens and cost only once
+        // per API message, or a turn with a tool call bills two or three times.
+        let first_record = match msg.get("id").and_then(Value::as_str) {
+            Some(id) => seen_ids.insert(id.to_string()),
+            None => true,
+        };
+        if !first_record {
+            if let Some(blocks) = msg.get("content").and_then(Value::as_array) {
+                for b in blocks {
+                    if b.get("type").and_then(Value::as_str) == Some("tool_use") {
+                        out.tool_calls += 1;
+                        let name = b.get("name").and_then(Value::as_str).unwrap_or("(unnamed)");
+                        *tools.entry(name.to_string()).or_insert(0) += 1;
+                    }
+                }
+            }
+            continue;
         }
 
         // ---- tokens ----
@@ -1035,7 +1057,7 @@ fn opencode_root() -> Option<PathBuf> {
     Some(home_dir()?.join(".local").join("share").join("opencode"))
 }
 
-fn opencode_db_path() -> Option<PathBuf> {
+pub(crate) fn opencode_db_path() -> Option<PathBuf> {
     let p = opencode_root()?.join("opencode.db");
     p.exists().then_some(p)
 }
@@ -1044,7 +1066,7 @@ fn opencode_db_path() -> Option<PathBuf> {
 /// from a running OpenCode are visible; `immutable=1` is the fallback for when
 /// the sidecar `-shm`/`-wal` files cannot be opened (no writer, read-only dir),
 /// where the WAL tail is invisible but the checkpointed history still reads.
-fn open_opencode_db() -> Option<rusqlite::Connection> {
+pub(crate) fn open_opencode_db() -> Option<rusqlite::Connection> {
     use rusqlite::{Connection, OpenFlags};
     let path = opencode_db_path()?;
     let uri = path.to_string_lossy().replace('\\', "/");
