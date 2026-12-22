@@ -3499,6 +3499,9 @@ body.ext-dragging .drop-hint[class*="region-"] {
 .main.settings-open .settings-page {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  /* Without a sized column the tab dock's full width stretches the page past
+     the window; this lets the tab list scroll instead. */
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* Rows toggled by search must beat any display rule below. */
