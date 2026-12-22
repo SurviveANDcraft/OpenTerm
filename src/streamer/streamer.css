@@ -648,6 +648,22 @@ html.ot-capture-hidden .streamer-capture-pill {
   line-height: 1.35;
 }
 
+/* ---- beta tag ---------------------------------------------------------------- */
+.streamer-beta {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+  vertical-align: middle;
+  color: var(--ot-capture);
+  background: color-mix(in srgb, var(--ot-capture) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ot-capture) 30%, transparent);
+}
+
 /* ---- settings section ----------------------------------------------------- */
 .streamer-notice {
   display: flex;

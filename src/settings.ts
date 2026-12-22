@@ -1422,7 +1422,7 @@ export function createSettingsView(handlers: SettingsHandlers) {
     const notice = document.createElement("div");
     notice.className = "streamer-notice";
     notice.innerHTML =
-      "<span><b>A safety net, not a guarantee.</b> Streamer mode catches common keys, tokens, passwords " +
+      "<span><b>Beta: a safety net, not a guarantee.</b> Streamer mode is still being improved. It catches common keys, tokens, passwords " +
       "and personal details, but it can miss things it doesn't recognise, and anything shown before it " +
       "turns on was already shown. Keep real secrets off screen when you can, and rotate any key that leaks.</span>";
 
@@ -1650,6 +1650,13 @@ export function createSettingsView(handlers: SettingsHandlers) {
       { keywords: "streamer stream obs twitch youtube recording privacy secrets blur hide keys capture", className: "streamer-section" }
     );
     sec.id = "settings-streamer";
+    const secTitle = sec.querySelector(".settings-section-head h2");
+    if (secTitle) {
+      const beta = document.createElement("span");
+      beta.className = "streamer-beta";
+      beta.textContent = "Beta";
+      secTitle.appendChild(beta);
+    }
     sectionBuilt = true;
     return sec;
   }

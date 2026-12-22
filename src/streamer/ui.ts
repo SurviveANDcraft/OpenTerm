@@ -112,7 +112,11 @@ export function mountStreamerUi(tools: HTMLElement, handlers: StreamerUiHandlers
     mark.innerHTML = icon(shieldSvg, 16);
     const titles = h("div", "streamer-card-titles");
     titles.append(
-      h("div", "streamer-card-title", on ? "Streamer mode is on" : "Streamer mode is off"),
+      (() => {
+        const t = h("div", "streamer-card-title", on ? "Streamer mode is on" : "Streamer mode is off");
+        t.appendChild(h("span", "streamer-beta", "Beta"));
+        return t;
+      })(),
       h("div", "streamer-card-sub", reason())
     );
     head.append(mark, titles);
@@ -196,7 +200,7 @@ export function mountStreamerUi(tools: HTMLElement, handlers: StreamerUiHandlers
     card.appendChild(modeRow);
 
     const foot = h("div", "streamer-card-foot");
-    foot.appendChild(h("span", "", "A safety net, not a guarantee. Keep real secrets off screen when you can."));
+    foot.appendChild(h("span", "", "Beta: a safety net, not a guarantee. Keep real secrets off screen when you can."));
     const link = h("button", "streamer-link", "Settings");
     link.type = "button";
     link.addEventListener("click", () => {
