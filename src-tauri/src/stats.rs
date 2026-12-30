@@ -942,12 +942,7 @@ fn cost_of(m: &Msg, price: Option<&ModelPrice>) -> f64 {
     }
     let Some(p) = price else { return 0.0 };
     let [inp, out, w5, w1h, cr, _] = m.3;
-    let per = |t: u64, rate: f64| (t as f64) * rate / 1_000_000.0;
-    per(inp, p.input)
-        + per(out, p.output)
-        + per(w5, p.input * p.cache_write_5m_mult)
-        + per(w1h, p.input * p.cache_write_1h_mult)
-        + per(cr, p.input * p.cache_read_mult)
+    p.request_cost(inp, out, w5, w1h, cr)
 }
 
 fn aggregate(cache: &Cache) -> StatsData {

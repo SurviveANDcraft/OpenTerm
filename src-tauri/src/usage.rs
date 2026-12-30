@@ -111,8 +111,9 @@ pub(crate) fn home_dir() -> Option<PathBuf> {
 
 /// Rates in US dollars per million tokens. Cache rates are expressed as
 /// multipliers on the input rate, matching how the providers actually bill:
-/// a 5-minute cache write costs 1.25x input, a 1-hour write 2x, a read 0.1x.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// a 5-minute cache write costs 1.25x input, a 1-hour write 2x, a read 0.1x
+/// unless the model says otherwise.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelPrice {
     pub input: f64,
     pub output: f64,
@@ -122,6 +123,18 @@ pub struct ModelPrice {
     pub cache_write_1h_mult: f64,
     #[serde(default = "one_tenth")]
     pub cache_read_mult: f64,
+    /// Higher rates for a whole request whose prompt is over a size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long_prompt: Option<LongPrompt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LongPrompt {
+    /// Prompt tokens, cache reads and writes included. Exactly this many still
+    /// bills at the normal rate.
+    pub over: u64,
+    pub input: f64,
+    pub output: f64,
 }
 
 fn one_point_two_five() -> f64 {
@@ -142,7 +155,24 @@ impl ModelPrice {
             cache_write_5m_mult: 1.25,
             cache_write_1h_mult: 2.0,
             cache_read_mult: 0.1,
+            long_prompt: None,
         }
+    }
+
+    /// Cost of one API request. Only for tokens of a single request: the
+    /// long-prompt rate depends on its prompt size, which a session total
+    /// can't tell.
+    pub(crate) fn request_cost(&self, input: u64, output: u64, write_5m: u64, write_1h: u64, read: u64) -> f64 {
+        let (in_rate, out_rate) = match &self.long_prompt {
+            Some(l) if input + write_5m + write_1h + read > l.over => (l.input, l.output),
+            _ => (self.input, self.output),
+        };
+        let per = |t: u64, rate: f64| (t as f64) * rate / 1_000_000.0;
+        per(input, in_rate)
+            + per(output, out_rate)
+            + per(write_5m, in_rate * self.cache_write_5m_mult)
+            + per(write_1h, in_rate * self.cache_write_1h_mult)
+            + per(read, in_rate * self.cache_read_mult)
     }
 }
 
@@ -176,18 +206,17 @@ fn seed_prices() -> HashMap<String, ModelPrice> {
     add("claude-opus-4-5", 5.0, 25.0);
     add("claude-opus-4-1", 15.0, 75.0);
     add("claude-opus-4-0", 15.0, 75.0);
-    add("claude-sonnet-5", 3.0, 15.0);
+    add("claude-opus-4", 15.0, 75.0);
+    add("claude-sonnet-5", 2.0, 10.0);
     add("claude-sonnet-4-6", 3.0, 15.0);
     add("claude-sonnet-4-5", 3.0, 15.0);
     add("claude-sonnet-4-0", 3.0, 15.0);
+    add("claude-sonnet-4", 3.0, 15.0);
     add("claude-haiku-4-5", 1.0, 5.0);
     add("claude-3-5-haiku", 0.8, 4.0);
     add("claude-3-haiku", 0.25, 1.25);
-    // Claude Code records the alias, not the resolved id, when a session was
-    // started with one; without these the rows land in "unpriced".
-    add("opus", 5.0, 25.0);
-    add("sonnet", 3.0, 15.0);
-    add("haiku", 1.0, 5.0);
+    // Fast mode; `price_for` looks these up.
+    add("claude-opus-5-fast", 10.0, 50.0);
 
     // Codex. `price_for` falls back to the longest matching prefix, so
     // "gpt-5" covers point releases and dated snapshots at the family rate —
@@ -196,23 +225,23 @@ fn seed_prices() -> HashMap<String, ModelPrice> {
     add("gpt-6-astra", 10.0, 50.0);
     add("gpt-6-sol", 2.0, 10.0);
     add("gpt-6-luna", 0.1, 0.5);
-    add("gpt-5.6-sol", 4.0, 20.0);
+    add("gpt-6-cyber", 20.0, 100.0);
+    add("gpt-5.6", 5.0, 30.0); // alias of gpt-5.6-sol
+    add("gpt-5.6-sol", 5.0, 30.0);
     add("gpt-5.6-terra", 2.0, 12.0);
     add("gpt-5.6-luna", 0.2, 1.2);
     add("gpt-5.6-cyber", 12.5, 75.0);
     add("gpt-5.5", 5.0, 30.0);
-    add("gpt-5.5-pro", 30.0, 180.0);
     add("gpt-5.5-cyber", 12.5, 75.0);
+    add("gpt-5.4", 2.5, 15.0);
+    add("gpt-5.4-mini", 0.75, 4.5);
+    add("gpt-5.4-nano", 0.2, 1.25);
     add("gpt-5.3-codex", 1.75, 14.0);
+    add("gpt-5.2", 1.75, 14.0);
+    add("gpt-5.1-codex-mini", 0.25, 2.0);
     add("gpt-5", 1.25, 10.0);
     add("gpt-5-mini", 0.25, 2.0);
     add("gpt-5-nano", 0.05, 0.4);
-    add("gpt-4.1", 2.0, 8.0);
-    add("gpt-4.1-mini", 0.4, 1.6);
-    add("gpt-4o", 2.5, 10.0);
-    add("gpt-4o-mini", 0.15, 0.6);
-    add("o3", 2.0, 8.0);
-    add("o4-mini", 1.1, 4.4);
 
     // Gemini CLI.
     add("gemini-2.5-pro", 1.25, 10.0);
@@ -220,21 +249,110 @@ fn seed_prices() -> HashMap<String, ModelPrice> {
     add("gemini-2.5-flash-lite", 0.1, 0.4);
     add("gemini-2.0-flash", 0.1, 0.4);
     add("gemini-3", 2.0, 12.0);
+    add("gemini-3-flash", 0.5, 3.0);
+    add("gemini-3.1-flash-lite", 0.25, 1.5);
+    add("gemini-3.5-flash-lite", 0.3, 2.5);
+    add("gemini-3.6-flash", 1.5, 7.5);
+    add("gemini-3.8-flash", 1.5, 7.5);
+
+    // Models whose cache read isn't 0.1x input: the last number is theirs.
+    let mut add = |k: &str, i: f64, o: f64, read: f64| {
+        m.insert(k.to_string(), ModelPrice { cache_read_mult: read, ..ModelPrice::new(i, o) });
+    };
+    add("claude-fable-5-2", 8.0, 40.0, 0.025);
+    add("claude-fable-5-2-fast", 16.0, 80.0, 0.025);
+    add("claude-mythos-5-2", 8.0, 40.0, 0.025);
+    add("claude-mythos-5-2-fast", 16.0, 80.0, 0.025);
+    add("claude-fable-5-1", 10.0, 50.0, 0.025);
+    add("claude-mythos-5-1", 10.0, 50.0, 0.025);
+    add("claude-opus-5-6", 4.0, 20.0, 0.05);
+    add("claude-opus-5-6-fast", 8.0, 40.0, 0.05);
+    add("claude-opus-5-5", 4.0, 20.0, 0.05);
+    add("claude-opus-5-5-fast", 8.0, 40.0, 0.05);
+    add("claude-sonnet-5-6", 2.0, 10.0, 0.05);
+    add("claude-sonnet-5-5", 2.0, 10.0, 0.05);
+    // Claude Code records the alias, not the resolved id, when a session was
+    // started with one; without these the rows land in "unpriced". They follow
+    // the current models ("haiku" is below).
+    add("opus", 4.0, 20.0, 0.05);
+    add("opus-fast", 8.0, 40.0, 0.05);
+    add("sonnet", 2.0, 10.0, 0.05);
+
+    add("gpt-6.3-astra", 8.0, 40.0, 0.05);
+    add("gpt-6.2-astra", 8.0, 40.0, 0.05);
+    add("gpt-6.2-sol", 2.0, 10.0, 0.05);
+    add("gpt-6.2-cyber", 40.0, 200.0, 0.05);
+    add("gpt-6.1-sol", 2.0, 10.0, 0.05);
+    add("gpt-6.1-terra", 1.0, 5.0, 0.05);
+    // The Pro models have no cached-input discount.
+    add("gpt-5.5-pro", 30.0, 180.0, 1.0);
+    add("gpt-5.4-pro", 30.0, 180.0, 1.0);
+    add("gpt-5.2-pro", 21.0, 168.0, 1.0);
+    add("gpt-5-pro", 15.0, 120.0, 1.0);
+    add("codex-mini-latest", 1.5, 6.0, 0.25);
+    add("gpt-4.1", 2.0, 8.0, 0.25);
+    add("gpt-4.1-mini", 0.4, 1.6, 0.25);
+    add("gpt-4o", 2.5, 10.0, 0.5);
+    add("gpt-4o-mini", 0.15, 0.6, 0.5);
+    add("o3", 2.0, 8.0, 0.25);
+    add("o4-mini", 1.1, 4.4, 0.25);
+
+    add("gemini-4-carbon", 4.0, 20.0, 0.05);
+    add("gemini-4-neon", 3.0, 15.0, 0.05);
+    add("gemini-4-hydrogen", 1.5, 7.5, 0.05);
+    add("gemini-helium", 1.5, 7.5, 0.05);
+
+    for k in ["claude-haiku-5-5", "haiku"] {
+        m.insert(
+            k.to_string(),
+            ModelPrice {
+                long_prompt: Some(LongPrompt { over: 100_000, input: 0.5, output: 2.5 }),
+                ..ModelPrice::new(0.1, 0.5)
+            },
+        );
+    }
     m
 }
 
-const PRICING_VERSION: u32 = 1;
+const PRICING_VERSION: u32 = 2;
+
+/// Version 1 rows (all with the default cache multipliers) whose rate has
+/// changed since. A file that still has one gets the new rate; any other value
+/// is the user's own and stays.
+const V1_OUTDATED: [(&str, f64, f64); 12] = [
+    ("claude-sonnet-5", 3.0, 15.0),
+    ("opus", 5.0, 25.0),
+    ("sonnet", 3.0, 15.0),
+    ("haiku", 1.0, 5.0),
+    ("gpt-5.6-sol", 4.0, 20.0),
+    ("gpt-5.5-pro", 30.0, 180.0),
+    ("gpt-4.1", 2.0, 8.0),
+    ("gpt-4.1-mini", 0.4, 1.6),
+    ("gpt-4o", 2.5, 10.0),
+    ("gpt-4o-mini", 0.15, 0.6),
+    ("o3", 2.0, 8.0),
+    ("o4-mini", 1.1, 4.4),
+];
 
 fn pricing_path() -> Option<PathBuf> {
     DATA_DIR.get().map(|d| d.join("pricing.json"))
 }
 
 pub(crate) fn load_pricing() -> HashMap<String, ModelPrice> {
+    match pricing_path() {
+        Some(path) => load_pricing_from(&path),
+        None => seed_prices(),
+    }
+}
+
+fn load_pricing_from(path: &Path) -> HashMap<String, ModelPrice> {
+    // One at a time: a load that reads the file while another is updating it
+    // would take it for a corrupt one and replace the user's edits.
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     let seeded = seed_prices();
-    let Some(path) = pricing_path() else {
-        return seeded;
-    };
-    let existing: Option<PricingFile> = fs::read_to_string(&path)
+    let existing: Option<PricingFile> = fs::read_to_string(path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok());
 
@@ -247,22 +365,42 @@ pub(crate) fn load_pricing() -> HashMap<String, ModelPrice> {
             }
             f.models
         }
-        _ => {
+        Some(mut f) => {
+            for (k, i, o) in V1_OUTDATED {
+                if f.models.get(k) == Some(&ModelPrice::new(i, o)) {
+                    f.models.remove(k);
+                }
+            }
+            for (k, v) in seeded {
+                f.models.entry(k).or_insert(v);
+            }
+            f.version = PRICING_VERSION;
+            save_pricing(path, &f);
+            f.models
+        }
+        None => {
             let file = PricingFile {
                 version: PRICING_VERSION,
                 models: seeded,
             };
-            if let Ok(json) = serde_json::to_string_pretty(&file) {
-                let _ = fs::write(&path, json);
-            }
+            save_pricing(path, &file);
             file.models
         }
     }
 }
 
+fn save_pricing(path: &Path, file: &PricingFile) {
+    let Ok(json) = serde_json::to_string_pretty(file) else { return };
+    let tmp = path.with_extension("json.tmp");
+    if fs::write(&tmp, json).is_ok() {
+        let _ = fs::rename(&tmp, path);
+    }
+}
+
 /// Resolves a transcript's model string against the price table. Exact match
 /// first, then longest-prefix, so dated snapshots (`claude-haiku-4-5-20251001`)
-/// resolve to their base entry without needing their own row.
+/// resolve to their base entry without needing their own row. A prefix never
+/// ends inside a number: `claude-fable-5-20260609` is Fable 5, not Fable 5.2.
 pub(crate) fn price_for<'a>(
     table: &'a HashMap<String, ModelPrice>,
     model: &str,
@@ -274,14 +412,24 @@ pub(crate) fn price_for<'a>(
             return Some(p);
         }
     }
-    if let Some(p) = table.get(model) {
-        return Some(p);
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let (key, price) = table.get_key_value(model).or_else(|| {
+        table
+            .iter()
+            .filter(|(k, _)| {
+                model
+                    .strip_prefix(k.as_str())
+                    .is_some_and(|rest| !(digit(k.chars().last()) && digit(rest.chars().next())))
+            })
+            .max_by_key(|(k, _)| k.len())
+    })?;
+    // A dated id in fast mode bills at its base entry's fast rate.
+    if speed == Some("fast") {
+        if let Some(p) = table.get(&format!("{key}-fast")) {
+            return Some(p);
+        }
     }
-    table
-        .iter()
-        .filter(|(k, _)| model.starts_with(k.as_str()))
-        .max_by_key(|(k, _)| k.len())
-        .map(|(_, v)| v)
+    Some(price)
 }
 
 // ===================================================================
@@ -974,15 +1122,7 @@ fn parse_claude_session(
         // ---- cost ----
         let speed = u.and_then(|u| u.get("speed")).and_then(Value::as_str);
         let (cost, priced) = match price_for(prices, &model, speed) {
-            Some(p) => {
-                let per = |t: u64, rate: f64| (t as f64) * rate / 1_000_000.0;
-                let c = per(input, p.input)
-                    + per(output, p.output)
-                    + per(w5, p.input * p.cache_write_5m_mult)
-                    + per(w1h, p.input * p.cache_write_1h_mult)
-                    + per(cache_read, p.input * p.cache_read_mult);
-                (c, true)
-            }
+            Some(p) => (p.request_cost(input, output, w5, w1h, cache_read), true),
             None => {
                 unpriced.insert(model.clone());
                 (0.0, false)
@@ -3024,7 +3164,7 @@ mod tests {
         );
         // Current Codex models carry their own list rates, not a family guess.
         assert_eq!(price_for(&t, "gpt-5.5", None).unwrap().input, 5.0);
-        assert_eq!(price_for(&t, "gpt-5.6-sol", None).unwrap().input, 4.0);
+        assert_eq!(price_for(&t, "gpt-5.6-sol", None).unwrap().input, 5.0);
         assert_eq!(price_for(&t, "gpt-6-sol", None).unwrap().output, 10.0);
         assert_eq!(price_for(&t, "gpt-6-astra", None).unwrap().input, 10.0);
         // A point release still inherits its family rate — an estimate, but a
@@ -3034,6 +3174,286 @@ mod tests {
         // A model from no known family must stay unpriced rather than
         // silently matching something unrelated.
         assert!(price_for(&t, "mistral-large", None).is_none());
+    }
+
+    /// (input, output, cache read, 5m write, 1h write) in dollars per million.
+    fn rates(p: &ModelPrice) -> [f64; 5] {
+        [
+            p.input,
+            p.output,
+            p.input * p.cache_read_mult,
+            p.input * p.cache_write_5m_mult,
+            p.input * p.cache_write_1h_mult,
+        ]
+    }
+
+    fn assert_close(got: &[f64], want: &[f64], what: &str) {
+        let same = got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-9);
+        assert!(same, "{what}: got {got:?}, want {want:?}");
+    }
+
+    #[test]
+    fn anthropic_prices_match_the_list() {
+        let t = seed_prices();
+        for (model, input, output, read) in [
+            ("claude-fable-5-2", 8.0, 40.0, 0.20),
+            ("claude-mythos-5-2", 8.0, 40.0, 0.20),
+            ("claude-fable-5-1", 10.0, 50.0, 0.25),
+            ("claude-mythos-5-1", 10.0, 50.0, 0.25),
+            ("claude-fable-5", 10.0, 50.0, 1.0),
+            ("claude-mythos-5", 10.0, 50.0, 1.0),
+            ("claude-opus-5-6", 4.0, 20.0, 0.20),
+            ("claude-opus-5-5", 4.0, 20.0, 0.20),
+            ("claude-opus-5", 5.0, 25.0, 0.50),
+            ("claude-opus-4-8", 5.0, 25.0, 0.50),
+            ("claude-opus-4-7", 5.0, 25.0, 0.50),
+            ("claude-opus-4-6", 5.0, 25.0, 0.50),
+            ("claude-opus-4-5", 5.0, 25.0, 0.50),
+            ("claude-opus-4-1", 15.0, 75.0, 1.50),
+            ("claude-opus-4", 15.0, 75.0, 1.50),
+            ("claude-sonnet-5-6", 2.0, 10.0, 0.10),
+            ("claude-sonnet-5-5", 2.0, 10.0, 0.10),
+            ("claude-sonnet-5", 2.0, 10.0, 0.20),
+            ("claude-sonnet-4-6", 3.0, 15.0, 0.30),
+            ("claude-sonnet-4-5", 3.0, 15.0, 0.30),
+            ("claude-sonnet-4", 3.0, 15.0, 0.30),
+            ("claude-haiku-5-5", 0.10, 0.50, 0.01),
+            ("claude-haiku-4-5", 1.0, 5.0, 0.10),
+            ("opus", 4.0, 20.0, 0.20),
+            ("sonnet", 2.0, 10.0, 0.10),
+            ("haiku", 0.10, 0.50, 0.01),
+        ] {
+            let want = [input, output, read, input * 1.25, input * 2.0];
+            // A dated or [1m] id prices like its base entry.
+            for id in [model.to_string(), format!("{model}-20260101"), format!("{model}[1m]")] {
+                assert_close(&rates(price_for(&t, &id, None).unwrap()), &want, &id);
+            }
+        }
+    }
+
+    #[test]
+    fn fast_mode_prices_apply_to_dated_ids_too() {
+        let t = seed_prices();
+        for (model, input, output, read) in [
+            ("claude-fable-5-2", 16.0, 80.0, 0.40),
+            ("claude-mythos-5-2", 16.0, 80.0, 0.40),
+            ("claude-opus-5-6", 8.0, 40.0, 0.40),
+            ("claude-opus-5-5", 8.0, 40.0, 0.40),
+            ("claude-opus-5", 10.0, 50.0, 1.0),
+            ("opus", 8.0, 40.0, 0.40),
+        ] {
+            let want = [input, output, read, input * 1.25, input * 2.0];
+            for id in [model.to_string(), format!("{model}-20260101")] {
+                assert_close(&rates(price_for(&t, &id, Some("fast")).unwrap()), &want, &id);
+            }
+        }
+        // No fast rate: the normal one.
+        assert_eq!(price_for(&t, "claude-sonnet-5-6", Some("fast")).unwrap().input, 2.0);
+    }
+
+    #[test]
+    fn haiku_long_prompt_reprices_the_whole_request() {
+        let t = seed_prices();
+        let p = price_for(&t, "claude-haiku-5-5", None).unwrap();
+        // Exactly 100,000 prompt tokens; output doesn't count towards it.
+        let at = p.request_cost(10_000, 50_000, 20_000, 30_000, 40_000);
+        let want = (10_000.0 * 0.1 + 50_000.0 * 0.5 + 20_000.0 * 0.125 + 30_000.0 * 0.2 + 40_000.0 * 0.01) / 1e6;
+        assert_close(&[at], &[want], "at the limit");
+        let over = p.request_cost(10_000, 50_000, 20_000, 30_000, 40_001);
+        let want = (10_000.0 * 0.5 + 50_000.0 * 2.5 + 20_000.0 * 0.625 + 30_000.0 * 1.0 + 40_001.0 * 0.05) / 1e6;
+        assert_close(&[over], &[want], "over the limit");
+        // Other models keep one rate at any size.
+        let opus = price_for(&t, "claude-opus-5-6", None).unwrap();
+        assert_close(&[opus.request_cost(1_000_000, 0, 0, 0, 0)], &[4.0], "opus");
+    }
+
+    #[test]
+    fn openai_and_gemini_prices_match_the_lists() {
+        let t = seed_prices();
+        for (model, input, output, read) in [
+            ("gpt-6.3-astra", 8.0, 40.0, 0.40),
+            ("gpt-6.2-astra", 8.0, 40.0, 0.40),
+            ("gpt-6.2-sol", 2.0, 10.0, 0.10),
+            ("gpt-6.2-cyber", 40.0, 200.0, 2.0),
+            ("gpt-6.1-sol", 2.0, 10.0, 0.10),
+            ("gpt-6.1-terra", 1.0, 5.0, 0.05),
+            ("gpt-6-astra", 10.0, 50.0, 1.0),
+            ("gpt-6-sol", 2.0, 10.0, 0.20),
+            ("gpt-6-luna", 0.10, 0.50, 0.01),
+            ("gpt-6-cyber", 20.0, 100.0, 2.0),
+            ("gpt-5.6", 5.0, 30.0, 0.50),
+            ("gpt-5.6-sol", 5.0, 30.0, 0.50),
+            ("gpt-5.6-terra", 2.0, 12.0, 0.20),
+            ("gpt-5.6-luna", 0.20, 1.20, 0.02),
+            ("gpt-5.6-cyber", 12.5, 75.0, 1.25),
+            ("gpt-5.5", 5.0, 30.0, 0.50),
+            ("gpt-5.5-pro", 30.0, 180.0, 30.0),
+            ("gpt-5.5-cyber-preview", 12.5, 75.0, 1.25),
+            ("gpt-5.4", 2.5, 15.0, 0.25),
+            ("gpt-5.4-pro", 30.0, 180.0, 30.0),
+            ("gpt-5.4-mini", 0.75, 4.5, 0.075),
+            ("gpt-5.4-nano", 0.20, 1.25, 0.02),
+            ("gpt-5.3-codex", 1.75, 14.0, 0.175),
+            ("gpt-5.2", 1.75, 14.0, 0.175),
+            ("gpt-5.2-codex", 1.75, 14.0, 0.175),
+            ("gpt-5.2-pro", 21.0, 168.0, 21.0),
+            ("gpt-5.1-codex-max", 1.25, 10.0, 0.125),
+            ("gpt-5.1-codex-mini", 0.25, 2.0, 0.025),
+            ("gpt-5-codex", 1.25, 10.0, 0.125),
+            ("gpt-5-pro", 15.0, 120.0, 15.0),
+            ("codex-mini-latest", 1.5, 6.0, 0.375),
+            ("gpt-4.1", 2.0, 8.0, 0.50),
+            ("gpt-4.1-mini", 0.40, 1.60, 0.10),
+            ("gpt-4o", 2.5, 10.0, 1.25),
+            ("gpt-4o-mini", 0.15, 0.60, 0.075),
+            ("o3", 2.0, 8.0, 0.50),
+            ("o4-mini", 1.10, 4.40, 0.275),
+            ("gemini-4-carbon", 4.0, 20.0, 0.20),
+            ("gemini-4-neon", 3.0, 15.0, 0.15),
+            ("gemini-4-hydrogen", 1.5, 7.5, 0.075),
+            ("gemini-helium", 1.5, 7.5, 0.075),
+            ("gemini-3.8-flash", 1.5, 7.5, 0.15),
+            ("gemini-3.6-flash", 1.5, 7.5, 0.15),
+            ("gemini-3.5-flash-lite", 0.30, 2.5, 0.03),
+            ("gemini-3.1-pro-preview", 2.0, 12.0, 0.20),
+            ("gemini-3.1-flash-lite", 0.25, 1.5, 0.025),
+            ("gemini-3-flash-preview", 0.50, 3.0, 0.05),
+            ("gemini-2.5-flash-lite", 0.10, 0.40, 0.01),
+        ] {
+            let p = price_for(&t, model, None).unwrap();
+            assert_close(&rates(p)[..3], &[input, output, read], model);
+        }
+    }
+
+    /// Every row version 1 wrote.
+    const V1_ROWS: [(&str, f64, f64); 45] = [
+        ("claude-fable-5", 10.0, 50.0),
+        ("claude-mythos-5", 10.0, 50.0),
+        ("claude-mythos-preview", 10.0, 50.0),
+        ("claude-opus-5", 5.0, 25.0),
+        ("claude-opus-4-8", 5.0, 25.0),
+        ("claude-opus-4-7", 5.0, 25.0),
+        ("claude-opus-4-6", 5.0, 25.0),
+        ("claude-opus-4-5", 5.0, 25.0),
+        ("claude-opus-4-1", 15.0, 75.0),
+        ("claude-opus-4-0", 15.0, 75.0),
+        ("claude-sonnet-5", 3.0, 15.0),
+        ("claude-sonnet-4-6", 3.0, 15.0),
+        ("claude-sonnet-4-5", 3.0, 15.0),
+        ("claude-sonnet-4-0", 3.0, 15.0),
+        ("claude-haiku-4-5", 1.0, 5.0),
+        ("claude-3-5-haiku", 0.8, 4.0),
+        ("claude-3-haiku", 0.25, 1.25),
+        ("opus", 5.0, 25.0),
+        ("sonnet", 3.0, 15.0),
+        ("haiku", 1.0, 5.0),
+        ("gpt-6-astra", 10.0, 50.0),
+        ("gpt-6-sol", 2.0, 10.0),
+        ("gpt-6-luna", 0.1, 0.5),
+        ("gpt-5.6-sol", 4.0, 20.0),
+        ("gpt-5.6-terra", 2.0, 12.0),
+        ("gpt-5.6-luna", 0.2, 1.2),
+        ("gpt-5.6-cyber", 12.5, 75.0),
+        ("gpt-5.5", 5.0, 30.0),
+        ("gpt-5.5-pro", 30.0, 180.0),
+        ("gpt-5.5-cyber", 12.5, 75.0),
+        ("gpt-5.3-codex", 1.75, 14.0),
+        ("gpt-5", 1.25, 10.0),
+        ("gpt-5-mini", 0.25, 2.0),
+        ("gpt-5-nano", 0.05, 0.4),
+        ("gpt-4.1", 2.0, 8.0),
+        ("gpt-4.1-mini", 0.4, 1.6),
+        ("gpt-4o", 2.5, 10.0),
+        ("gpt-4o-mini", 0.15, 0.6),
+        ("o3", 2.0, 8.0),
+        ("o4-mini", 1.1, 4.4),
+        ("gemini-2.5-pro", 1.25, 10.0),
+        ("gemini-2.5-flash", 0.3, 2.5),
+        ("gemini-2.5-flash-lite", 0.1, 0.4),
+        ("gemini-2.0-flash", 0.1, 0.4),
+        ("gemini-3", 2.0, 12.0),
+    ];
+
+    /// A version 1 `pricing.json` on disk, after `edit` changed it by hand.
+    fn v1_file(name: &str, edit: impl FnOnce(&mut HashMap<String, ModelPrice>)) -> PathBuf {
+        let mut models: HashMap<_, _> =
+            V1_ROWS.iter().map(|(k, i, o)| (k.to_string(), ModelPrice::new(*i, *o))).collect();
+        edit(&mut models);
+        let dir = std::env::temp_dir().join(format!("ot-pricing-{}-{name}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pricing.json");
+        fs::write(&path, serde_json::to_string_pretty(&PricingFile { version: 1, models }).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn untouched_v1_pricing_file_becomes_the_current_table() {
+        let path = v1_file("untouched", |_| {});
+        assert_eq!(load_pricing_from(&path), seed_prices());
+        let saved = fs::read_to_string(&path).unwrap();
+        let file: PricingFile = serde_json::from_str(&saved).unwrap();
+        assert_eq!(file.version, 2);
+        assert_eq!(file.models, seed_prices());
+        // The second load changes nothing.
+        assert_eq!(load_pricing_from(&path), seed_prices());
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn v1_pricing_file_keeps_the_users_rows() {
+        let cheap_reads = ModelPrice { cache_read_mult: 0.2, ..ModelPrice::new(3.0, 15.0) };
+        let path = v1_file("edited", |m| {
+            m.insert("claude-sonnet-5".into(), ModelPrice::new(2.5, 15.0));
+            m.insert("sonnet".into(), cheap_reads.clone());
+            m.insert("claude-opus-5-6".into(), ModelPrice::new(1.0, 2.0));
+            m.insert("my-model".into(), ModelPrice::new(7.0, 8.0));
+        });
+        for _ in 0..2 {
+            let t = load_pricing_from(&path);
+            assert_eq!(t["claude-sonnet-5"], ModelPrice::new(2.5, 15.0));
+            assert_eq!(t["sonnet"], cheap_reads);
+            assert_eq!(t["claude-opus-5-6"], ModelPrice::new(1.0, 2.0));
+            assert_eq!(t["my-model"], ModelPrice::new(7.0, 8.0));
+            assert_eq!(t["opus"], seed_prices()["opus"]);
+            assert_eq!(t["claude-opus-5-5"], seed_prices()["claude-opus-5-5"]);
+        }
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn missing_or_corrupt_pricing_file_is_replaced() {
+        let path = v1_file("corrupt", |_| {});
+        fs::write(&path, "{ not json").unwrap();
+        assert_eq!(load_pricing_from(&path), seed_prices());
+        assert!(serde_json::from_str::<PricingFile>(&fs::read_to_string(&path).unwrap()).is_ok());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(load_pricing_from(&path), seed_prices());
+        assert!(path.exists());
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// Version 1.8.0 and older read the same file with these fields.
+    #[test]
+    fn older_app_versions_can_read_the_pricing_file() {
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct OldPrice {
+            input: f64,
+            output: f64,
+            cache_write_5m_mult: f64,
+            cache_write_1h_mult: f64,
+            cache_read_mult: f64,
+        }
+        #[derive(Deserialize)]
+        struct OldFile {
+            version: u32,
+            models: HashMap<String, OldPrice>,
+        }
+        let json = serde_json::to_string(&PricingFile { version: PRICING_VERSION, models: seed_prices() }).unwrap();
+        let old: OldFile = serde_json::from_str(&json).unwrap();
+        assert!(old.version >= 1);
+        assert_eq!(old.models["claude-haiku-5-5"].input, 0.1);
     }
 
     /// Parses a real transcript and prints the totals so they can be diffed
