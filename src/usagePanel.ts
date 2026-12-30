@@ -17,13 +17,13 @@ import {
 
 /** The token classes, in billing order, with the colour each is drawn in.
  *  Cache reads are deliberately the muted one: they dominate the token count
- *  on any long agent run while costing a tenth of the input rate, so giving
+ *  on any long agent run while costing a fraction of the input rate, so giving
  *  them a loud colour would make every chart read as "mostly cache". */
 const TOKEN_PARTS: { key: keyof Tokens; label: string; color: string; note: string }[] = [
   { key: "input", label: "Input", color: "#6ea8d8", note: "fresh prompt tokens" },
   { key: "output", label: "Output", color: "#7fb069", note: "generated tokens" },
   { key: "cache_write", label: "Cache write", color: "#e8b45a", note: "1.25–2× input rate" },
-  { key: "cache_read", label: "Cache read", color: "#5a6373", note: "0.1× input rate" },
+  { key: "cache_read", label: "Cache read", color: "#5a6373", note: "reduced input rate" },
   { key: "reasoning", label: "Reasoning", color: "#c78fd6", note: "thinking tokens" },
 ];
 
